@@ -73,6 +73,8 @@ interface VaultContextValue {
   assign: (propertyIds: string[], brokerId: string, note?: string, skipConflictOwners?: boolean) =>
     Promise<{ assigned: number; ownerLinkedExtra: number; skippedOwners: number; skippedUnits: number }>;
   reclaim: (propertyIds: string[]) => Promise<number>;
+  /** "Send to pool": give back units assigned to me. Returns how many went back. */
+  release: (propertyIds: string[]) => Promise<number>;
   assignLeads: (leadIds: string[], brokerId: string, note?: string) => Promise<number>;
   reclaimLeads: (leadIds: string[]) => Promise<number>;
 
@@ -279,6 +281,12 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
     return r.reclaimed;
   }, [bump]);
 
+  const release = useCallback(async (propertyIds: string[]) => {
+    const r = await api.properties.release(propertyIds);
+    bump();
+    return r.released;
+  }, [bump]);
+
   const assignLeads = useCallback(async (leadIds: string[], brokerId: string, note?: string) => {
     const r = await api.leads.assign(leadIds, brokerId, note);
     bump();
@@ -405,7 +413,7 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
     userById, brokers, pendingRequests,
     reload, reloadRequests, reloadDatasets,
     saveUser, setUserActive, deactivateBroker, resetUserPassword, saveSettings,
-    assign, reclaim, assignLeads, reclaimLeads,
+    assign, reclaim, release, assignLeads, reclaimLeads,
     submitRequest, approveRequest, denyRequest, decideRequestUnits, refreshRequest, setPropertyStage, requestOwnership,
     deleteDataset, updateDataset,
     undoDnc, undoDncLead,

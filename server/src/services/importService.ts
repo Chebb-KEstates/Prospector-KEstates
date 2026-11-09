@@ -2,7 +2,9 @@ import { transaction } from '../db/pool';
 import {
   Property, Lead, DataSet, DataSetType, DataModule,
 } from '../../../src/types/models';
-import { ImportPipeline, OwnerMode } from '../../../src/logic/importPipeline';
+import { ImportPipeline, OwnerMode, diffUnit, UnitUpdatePreview } from '../../../src/logic/importPipeline';
+import { fmtDate, fmtAed, fmtArea } from '../../../src/utils/format';
+import { listPhone } from '../http/serializers';
 import type { ChangeTally } from '../../../src/logic/importModels';
 import { LeadPipeline, LeadColumnSpec, LeadField } from '../../../src/logic/leadPipeline';
 import { ColumnSpec, ImportField, ParsedSheet, emptyChangeTally } from '../../../src/logic/importModels';
@@ -183,6 +185,40 @@ export interface OwnerDryRunSummary {
   sample: {
     owner: string; community: string; unit: string; phone: string;
   }[];
+  /**
+   * Every matched unit this import would CHANGE, field by field (before → after).
+   * The manager ticks which to apply; commit leaves the rest exactly as they are.
+   * Empty for a re-map, which corrects a mapping rather than taking new data.
+   */
+  updates: UnitUpdatePreview[];
+}
+
+/**
+ * The matched units an import would change, with their field-level differences.
+ * Units whose visible fields don't change are left out (applying them is a no-op).
+ */
+function previewUpdates(updated: Property[], existing: Iterable<Property>): UnitUpdatePreview[] {
+  const byId = new Map<string, Property>();
+  for (const p of Array.from(existing)) byId.set(p.id, p);
+  const out: UnitUpdatePreview[] = [];
+  for (const after of updated) {
+    const before = byId.get(after.id);
+    if (!before) continue;
+    const changes = diffUnit(before, after, { phone: listPhone, day: fmtDate, money: fmtAed, size: fmtArea });
+    if (changes.length === 0) continue;
+    out.push({
+      id: after.id, unit: after.unitLabel, community: after.community,
+      building: after.building, changes,
+    });
+  }
+  return out;
+}
+
+/** Drop the updates the manager unticked: those units are not written at all. */
+function withoutSkipped(updated: Property[], skipUnitIds?: string[]): Property[] {
+  if (!skipUnitIds || skipUnitIds.length === 0) return updated;
+  const skip = new Set(skipUnitIds);
+  return updated.filter(p => !skip.has(p.id));
 }
 
 /**
@@ -237,6 +273,7 @@ export async function dryRunOwners(input: {
       uniqueUnits: plan.newUnits.length,
       callable: plan.newUnits.filter(p => p.callable).length,
       changes: emptyChangeTally(),
+      updates: [],
       sample: plan.newUnits.slice(0, 20).map(p => ({
         owner: p.owner.name,
         community: p.community,
@@ -275,6 +312,7 @@ export async function dryRunOwners(input: {
     uniqueUnits: result.uniqueUnits,
     callable: result.callable,
     changes: result.changes,
+    updates: previewUpdates(result.updatedProperties, existingByUnitKey.values()),
     sample: result.newProperties.slice(0, 20).map(p => ({
       owner: p.owner.name,
       community: p.community,
@@ -487,6 +525,11 @@ export interface CommitOwnersInput {
    * never duplicate — and let corrected values override, even to blank.
    */
   remap?: boolean;
+  /**
+   * Matched units the manager UNTICKED in the update review: they are not
+   * written at all — no field, set or timestamp changes. New units still land.
+   */
+  skipUnitIds?: string[];
 }
 
 /**
@@ -562,7 +605,10 @@ export async function commitOwners(input: CommitOwnersInput): Promise<{
     ownerMode: input.ownerMode,
   });
 
-  const all: Property[] = [...result.newProperties, ...result.updatedProperties];
+  // The manager's review: unticked units stay exactly as they are.
+  const applied = withoutSkipped(result.updatedProperties, input.skipUnitIds);
+  const skipped = result.updatedProperties.length - applied.length;
+  const all: Property[] = [...result.newProperties, ...applied];
 
   await transaction(async (cx) => {
     if (updateMode) {
@@ -570,14 +616,14 @@ export async function commitOwners(input: CommitOwnersInput): Promise<{
       // preserved by copyWith), new rows insert into the target set. Then the
       // set's counts are recomputed — no second data set is created.
       await saveProperties(all, cx);
-      await refreshDatasetStats(datasetId, result.updatedProperties.length, session.fileName, input.cost, cx);
+      await refreshDatasetStats(datasetId, applied.length, session.fileName, input.cost, cx);
 
       // Per-unit change history — a LINKED audit entry per unit that actually
       // changed, so the record's History Journal shows what changed (esp. the
       // owner, when a property sold). Only genuinely-changed units get an entry.
       // Look up the "before" by recomputed identity (a matched unit keeps its own
       // stored key, which may predate the tolerant identity the map is keyed by).
-      for (const after of result.updatedProperties) {
+      for (const after of applied) {
         const idKey = ImportPipeline.unitKeyFor({
           community: after.community, cluster: after.cluster, building: after.building,
           unitNumber: after.unitNumber, plotNumber: after.plotNumber,
@@ -596,14 +642,16 @@ export async function commitOwners(input: CommitOwnersInput): Promise<{
       await writeAudit({
         actorId: input.userId,
         action: 'import',
-        detail: `Updated data set "${target!.name}" — ${result.updatedProperties.length} updated, ${result.newProperties.length} added${spend}`,
+        detail: `Updated data set "${target!.name}" — ${applied.length} updated, ${result.newProperties.length} added${spend}` +
+          (skipped > 0 ? ` · ${skipped} left unchanged by review` : ''),
       }, cx);
     } else {
       const dataset = new DataSet(
         datasetId, input.datasetName, input.source, result.type,
         DataModule.owners, session.fileName, input.communityFallback,
         new Date().toISOString(), input.cost,
-        result.uniqueUnits, result.callable, result.updatedProperties.length,
+        result.newProperties.length + applied.length,
+        all.filter(p => p.callable).length, applied.length,
       );
       await insertDataset(dataset, input.userId, cx);
       // `updatedProperties` were built by copyWith from existing rows and keep
@@ -612,7 +660,8 @@ export async function commitOwners(input: CommitOwnersInput): Promise<{
       await writeAudit({
         actorId: input.userId,
         action: 'import',
-        detail: `Imported "${dataset.name}" — ${dataset.totalUnits} units`,
+        detail: `Imported "${dataset.name}" — ${dataset.totalUnits} units` +
+          (skipped > 0 ? ` · ${skipped} existing unit${skipped === 1 ? '' : 's'} left unchanged by review` : ''),
       }, cx);
     }
     // Keep the parsed source with the data set (replacing any earlier one), so

@@ -7,6 +7,7 @@ import { saveFile } from '../../logic/downloadFile';
 import { Icon } from '../common/Icon';
 import * as api from '../../data/api';
 import { ApiError } from '../../data/apiClient';
+import { UpdateReviewDialog } from './UpdateReviewDialog';
 
 /**
  * Import Properties.
@@ -69,6 +70,9 @@ export function ImportWizard({ remapRequest, restageRequest }: {
   const [isRemap, setIsRemap] = useState(false);
   const [dryRun, setDryRun] = useState<api.OwnerDryRun | null>(null);
   const [imported, setImported] = useState(0);
+  // Update review: existing units the manager UNTICKED (left untouched at commit).
+  const [skipped, setSkipped] = useState<Set<string>>(new Set());
+  const [showReview, setShowReview] = useState(false);
 
   // Only owner data sets can be updated with an owners file.
   const ownerDatasets = datasets.filter(d => d.module === DataModule.owners);
@@ -77,6 +81,7 @@ export function ImportWizard({ remapRequest, restageRequest }: {
 
   const reset = () => {
     setStep(0); setStaged(null); setDryRun(null); setError(null);
+    setSkipped(new Set()); setShowReview(false);
     setColumns([]); setActiveSheet(0); setHeaderRow(0); setCost('');
     setMode('new'); setTargetDatasetId(''); setOwnerMode('replace'); setIsRemap(false);
   };
@@ -200,6 +205,9 @@ export function ImportWizard({ remapRequest, restageRequest }: {
         remap: updating ? isRemap : undefined,
       });
       setDryRun(result);
+      // Every change starts ticked; the review pops up whenever existing units change.
+      setSkipped(new Set());
+      setShowReview(result.updates.length > 0);
       setStep(2);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not preview that import.');
@@ -222,6 +230,7 @@ export function ImportWizard({ remapRequest, restageRequest }: {
         targetDatasetId: updating ? targetDatasetId : undefined,
         ownerMode: updating ? ownerMode : undefined,
         remap: updating ? isRemap : undefined,
+        skipUnitIds: dryRun.updates.filter(u => skipped.has(u.id)).map(u => u.id),
       });
       setImported(r.imported);
       await reloadDatasets();
@@ -443,8 +452,36 @@ export function ImportWizard({ remapRequest, restageRequest }: {
         </div>
       )}
 
+      {step === 2 && dryRun && showReview && (
+        <UpdateReviewDialog updates={dryRun.updates} skipped={skipped} onChange={setSkipped}
+          onClose={() => setShowReview(false)} />
+      )}
+
       {step === 2 && dryRun && (
         <div>
+          {/* Existing units this file changes — the manager picks which to overwrite. */}
+          {dryRun.updates.length > 0 && (() => {
+            const off = dryRun.updates.filter(u => skipped.has(u.id)).length;
+            const on = dryRun.updates.length - off;
+            return (
+              <div className="card" style={{
+                marginBottom: 16, display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap',
+                borderColor: 'var(--info)', background: 'color-mix(in srgb, var(--info) 7%, transparent)',
+              }}>
+                <Icon name="refresh" size={18} style={{ color: 'var(--info)', flexShrink: 0 }} />
+                <div style={{ flex: 1, minWidth: 240, fontSize: '0.8125rem' }}>
+                  <div style={{ fontWeight: 600 }}>
+                    {dryRun.updates.length} existing unit{dryRun.updates.length === 1 ? '' : 's'} would change
+                  </div>
+                  <div style={{ color: 'var(--text-secondary)', marginTop: 2 }}>
+                    {on} will be overwritten{off > 0 ? ` · ${off} left untouched` : ''}. Review the previous and new values and untick any you want to keep as they are.
+                  </div>
+                </div>
+                <button className="btn btn-sm btn-primary" onClick={() => setShowReview(true)}>Review changes</button>
+              </div>
+            );
+          })()}
+
           <div className="card" style={{ marginBottom: 16 }}>
             <h3 style={{ fontWeight: 600, marginBottom: 12 }}>{updating ? `Update Summary — ${targetName}` : 'Import Summary'}</h3>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(140px, 1fr))', gap: 12 }}>

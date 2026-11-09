@@ -14,6 +14,8 @@ import { newNotificationId } from '../domain/ids';
 export const NotificationKind = {
   /** Stage follow-up: this unit goes back to the pool in 24 hours without a call. */
   stageReclaimWarning: 'stageReclaimWarning',
+  /** Units were just assigned to this broker. */
+  assigned: 'assigned',
 } as const;
 export type NotificationKind = typeof NotificationKind[keyof typeof NotificationKind];
 
@@ -64,14 +66,32 @@ export async function listNotifications(userId: string, limit = 50): Promise<{
 }> {
   const [rows] = await pool.query<Row[]>(
     `SELECT id, kind, property_id, title, body, created_at, read_at FROM notifications
-      WHERE org_id = ? AND user_id = ? ORDER BY created_at DESC, id DESC LIMIT ?`,
+      WHERE org_id = ? AND user_id = ? AND dismissed_at IS NULL
+      ORDER BY created_at DESC, id DESC LIMIT ?`,
     [kOrgId, userId, limit],
   );
   const [count] = await pool.query<Row[]>(
-    'SELECT COUNT(*) AS n FROM notifications WHERE org_id = ? AND user_id = ? AND read_at IS NULL',
+    'SELECT COUNT(*) AS n FROM notifications WHERE org_id = ? AND user_id = ? AND read_at IS NULL AND dismissed_at IS NULL',
     [kOrgId, userId],
   );
   return { rows: rows.map(toNotification), unread: Number(count[0].n) };
+}
+
+/**
+ * Dismiss notices — gone from the user's list for good. Only the caller's own.
+ * Soft (dismissed_at), so the stage follow-up sweep still sees when it warned.
+ * A dismissed notice also counts as read.
+ */
+export async function dismissNotifications(userId: string, ids: string[]): Promise<number> {
+  if (ids.length === 0) return 0;
+  const now = toDb(new Date().toISOString());
+  const [res] = await pool.query(
+    `UPDATE notifications SET dismissed_at = ?, read_at = COALESCE(read_at, ?)
+      WHERE org_id = ? AND user_id = ? AND dismissed_at IS NULL
+        AND id IN (${ids.map(() => '?').join(', ')})`,
+    [now, now, kOrgId, userId, ...ids],
+  );
+  return (res as { affectedRows?: number }).affectedRows ?? 0;
 }
 
 /** Mark the given notices (or all of them) read — only the caller's own. */

@@ -13,7 +13,7 @@ import { listAuditForProperty, writeAudit } from '../repositories/auditRepo';
 import { findDatasetById } from '../repositories/datasetRepo';
 import { loadSettings } from '../repositories/settingsRepo';
 import {
-  assignProperties, reclaimProperties, previewAssignConflicts,
+  assignProperties, reclaimProperties, previewAssignConflicts, releaseProperties,
 } from '../services/assignmentService';
 import { undoDnc } from '../services/callService';
 import { revealOwnerPhone, recordView, ownerUnitsFor } from '../services/revealService';
@@ -85,7 +85,7 @@ const listQuerySchema = {
     assignedTo: { type: 'string', maxLength: 64 },
     datasetId: { type: 'string', maxLength: 64 },
     scope: { type: 'string', enum: ['all', 'mine', 'pool'] },
-    sortKey: { type: 'string', maxLength: 64 },
+    sortKey: { type: 'string', maxLength: 300 },
     asc: { type: 'boolean' },
     page: { type: 'integer', minimum: 0 },
     pageSize: { type: 'integer', minimum: 1, maximum: MAX_PAGE },
@@ -812,6 +812,30 @@ export default async function propertyRoutes(app: FastifyInstance) {
     const body = req.body as { propertyIds: string[] };
     const reclaimed = await reclaimProperties(body.propertyIds, req.currentUser!.id);
     return { reclaimed };
+  });
+
+  /**
+   * "Send to pool" — the caller hands back units assigned to THEM (anyone may,
+   * for their own units; a manager uses Reclaim for anyone's). The owner's other
+   * units in the same area that they hold go back too.
+   */
+  app.post('/api/properties/release', {
+    preHandler: [app.authenticate],
+    schema: {
+      body: {
+        type: 'object', required: ['propertyIds'], additionalProperties: false,
+        properties: {
+          propertyIds: {
+            type: 'array', minItems: 1, maxItems: 5000,
+            items: { type: 'string', maxLength: 64 },
+          },
+        },
+      },
+    },
+  }, async (req) => {
+    const body = req.body as { propertyIds: string[] };
+    const released = await releaseProperties(body.propertyIds, req.currentUser!);
+    return { released };
   });
 
   /** DNC is permanent; only a manager may lift it. */

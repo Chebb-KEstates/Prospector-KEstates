@@ -117,7 +117,8 @@ export function BrokerShell() {
       </div>
 
       {showNotes && (
-        <NotificationsPanel rows={notes.rows} onClose={closeNotes} onOpenUnit={id => void openUnit(id)} />
+        <NotificationsPanel rows={notes.rows} onClose={closeNotes} onOpenUnit={id => void openUnit(id)}
+          onDismiss={id => void notes.dismiss(id)} />
       )}
       {unitId && (
         <PropertyPopup propertyId={unitId} onClose={() => setUnitId(null)} />

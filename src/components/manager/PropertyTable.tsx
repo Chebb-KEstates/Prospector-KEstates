@@ -118,7 +118,7 @@ function baseCols(soonHours: number): ColDef[] {
     {
       // Broker/manager notes can name the owner, so this rides with the owner
       // columns — hidden in the teaser/hide-owner views like the rest.
-      key: 'notes', label: 'Notes', flex: 3, ownerData: true,
+      key: 'notes', label: 'Notes', flex: 3, ownerData: true, sortable: true,
       render: p => p.notes
         ? <span className="truncate" title={p.notes} style={{ color: 'var(--text-secondary)' }}>{p.notes}</span>
         : <span style={{ color: 'var(--text-tertiary)' }}>—</span>,
@@ -321,7 +321,7 @@ export function PropertyTable({
     if (!ownerHidden) {
       for (const label of phoneLabels) {
         cols.push({
-          key: `phone:${label}`, label, flex: 2, ownerData: true,
+          key: `phone:${label}`, label, flex: 2, ownerData: true, sortable: true,
           // Masked server-side, like every other number in this table.
           render: p => {
             const e = p.owner.allPhones.find(x => x.label === label);
@@ -332,7 +332,7 @@ export function PropertyTable({
     }
     if (showAssignee) {
       cols.push({
-        key: 'assignee', label: 'Assigned to', flex: 2,
+        key: 'assignee', label: 'Assigned to', flex: 2, sortable: true,
         render: p => p.assignedTo
           ? <span>{userById(p.assignedTo)?.name ?? '—'}</span>
           : <span style={{ color: 'var(--text-tertiary)' }}>Unassigned</span>,

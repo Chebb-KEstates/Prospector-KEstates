@@ -21,7 +21,7 @@ import { isOpenView } from '../domain/access';
  */
 
 /** A phone number as a list/detail response carries it. */
-function listPhone(phone?: string): string {
+export function listPhone(phone?: string): string {
   return isOpenView() ? prettyPhone(phone) : maskedPhone(phone);
 }
 

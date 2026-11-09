@@ -1,6 +1,7 @@
 import { Property, OwnerInfo, DataSetType, kOrgId, PropertyState } from '../types/models';
 import type { PhoneEntry } from '../types/models';
 import { ImportField, ColumnSpec, ParsedSheet, DryRunResult, EXTRA_BACKED_FIELDS, emptyChangeTally } from './importModels';
+import { sqmToSqft } from '../utils/format';
 
 /** How an update treats the owner(s) a file lists for a unit already on file. */
 export type OwnerMode = 'replace' | 'patch';
@@ -99,8 +100,15 @@ export abstract class ImportPipeline {
     if (has('layout') || has('floorplan') || has('typecode')) return ImportField.layout;
     if (has('floor') || has('storey')) return ImportField.floor;
     if (has('bed')) return ImportField.beds;
-    if (h === 'plot' || has('plotsize') || has('plotarea')) return ImportField.plotSqft;
-    if (has('bua') || has('builtup') || has('actualarea') || h === 'size' || h === 'area' || has('sizesqft')) return ImportField.sizeSqft;
+    // An area column that says it is in square metres ("BUA (sqm)", "Plot Area m2")
+    // maps to the sqm field, which converts to sqft on import. Anything else is
+    // read as sqft, as before; the manager can switch either way in the dropdown.
+    const sqm = has('sqm') || has('sqmeter') || has('squaremet') || /m2$/.test(h);
+    if (h === 'plot' || has('plotsize') || has('plotarea')) return sqm ? ImportField.plotSqm : ImportField.plotSqft;
+    if (has('bua') || has('builtup') || has('actualarea') || h === 'size' || h === 'area' ||
+        has('sizesq') || has('areasq') || h === 'sizem2' || h === 'aream2') {
+      return sqm ? ImportField.sizeSqm : ImportField.sizeSqft;
+    }
     if (has('mobile') || has('phone') || has('contactno') || h === 'tel') return ImportField.phone;
     if (has('name') || h === 'owner' || has('ownername')) return ImportField.ownerName;
     return ImportField.ignore;
@@ -281,8 +289,9 @@ export abstract class ImportPipeline {
         unitKey: key, community, cluster, building, unitNumber, plotNumber,
         propertyType: str(cell(row, ImportField.propertyType)),
         beds: int(cell(row, ImportField.beds)),
-        sizeSqft: num(cell(row, ImportField.sizeSqft)),
-        plotSqft: num(cell(row, ImportField.plotSqft)),
+        // A sqft column wins; otherwise a sqm column, converted. Stored in sqft.
+        sizeSqft: num(cell(row, ImportField.sizeSqft)) ?? sqmOf(cell(row, ImportField.sizeSqm)),
+        plotSqft: num(cell(row, ImportField.plotSqft)) ?? sqmOf(cell(row, ImportField.plotSqm)),
         txDate: this.dateOf(cell(row, ImportField.transactionDate)),
         txValue: num(cell(row, ImportField.transactionValue)),
         party: partyRaw.includes('buy') ? 'buyer' : partyRaw.includes('sell') ? 'seller' : '',
@@ -540,6 +549,12 @@ function num(v: unknown): number | undefined {
   return undefined;
 }
 
+/** A cell in square metres, as square feet. */
+function sqmOf(v: unknown): number | undefined {
+  const n = num(v);
+  return n != null ? sqmToSqft(n) : undefined;
+}
+
 function int(v: unknown): number | undefined {
   const n = num(v);
   return n != null ? Math.floor(n) : undefined;
@@ -550,4 +565,74 @@ function norm(s?: string): string {
   let t = s.trim().toLowerCase().replace(/\s+/g, ' ');
   if (t.length <= 9 && /^\d+$/.test(t)) t = parseInt(t).toString();
   return t;
+}
+
+// ── Update review: what a re-import would change on each matched unit ─────────
+
+/** One field that an update changes on a unit: shown as before → after. */
+export interface FieldChange {
+  field: string;
+  before: string;
+  after: string;
+}
+
+/** A matched unit an import would change, with every changed field. */
+export interface UnitUpdatePreview {
+  /** The EXISTING unit's id — the id an approval/skip refers to at commit. */
+  id: string;
+  unit: string;
+  community: string;
+  building?: string;
+  changes: FieldChange[];
+}
+
+/**
+ * The field-by-field difference between a unit on file (`before`) and what an
+ * import would make of it (`after`, from dryRun's updatedProperties). Identity
+ * (community / building / unit) is never listed — it is what matched them.
+ * `fmtPhone` decides how numbers are shown (masked or not); `fmtDay`/`fmtMoney`
+ * /`fmtSize` keep the values readable. An empty list means nothing visible changes.
+ */
+export function diffUnit(
+  before: Property, after: Property,
+  fmt: {
+    phone: (n?: string) => string;
+    day: (iso?: string) => string;
+    money: (v?: number) => string;
+    size: (v?: number) => string;
+  },
+): FieldChange[] {
+  const out: FieldChange[] = [];
+  const add = (field: string, a: string, b: string) => {
+    const x = a.trim() || '—';
+    const y = b.trim() || '—';
+    if (x !== y) out.push({ field, before: x, after: y });
+  };
+  const names = (p: Property) => p.allOwners.map(o => o.name.trim()).filter(Boolean).join(' · ');
+  const numbers = (p: Property) => {
+    const seen: string[] = [];
+    for (const o of p.allOwners) for (const ph of o.allPhones) {
+      if (ph.number && !seen.includes(ph.number)) seen.push(ph.number);
+    }
+    return seen.map(n => fmt.phone(n)).join(', ');
+  };
+  const opt = (v?: string | number) => (v == null ? '' : String(v));
+  const sale = (p: Property) => p.lastTransactionDate
+    ? `${fmt.day(p.lastTransactionDate)}${p.lastTransactionValue != null ? ` · ${fmt.money(p.lastTransactionValue)}` : ''}`
+    : '';
+
+  add('Owner', names(before), names(after));
+  add('Numbers', numbers(before), numbers(after));
+  add('Nationality', opt(before.owner.nationality), opt(after.owner.nationality));
+  add('Property type', opt(before.propertyType), opt(after.propertyType));
+  add('Beds', opt(before.beds), opt(after.beds));
+  add('Size (BUA)', before.sizeSqft != null ? fmt.size(before.sizeSqft) : '', after.sizeSqft != null ? fmt.size(after.sizeSqft) : '');
+  add('Plot size', before.plotSqft != null ? fmt.size(before.plotSqft) : '', after.plotSqft != null ? fmt.size(after.plotSqft) : '');
+  add('Last sale', sale(before), sale(after));
+  add('Rent start', before.rentStart ? fmt.day(before.rentStart) : '', after.rentStart ? fmt.day(after.rentStart) : '');
+  add('Rent end', before.rentEnd ? fmt.day(before.rentEnd) : '', after.rentEnd ? fmt.day(after.rentEnd) : '');
+  add('Annual rent', before.rentAmount != null ? fmt.money(before.rentAmount) : '', after.rentAmount != null ? fmt.money(after.rentAmount) : '');
+  const keys = Array.from(new Set([...Object.keys(before.extra ?? {}), ...Object.keys(after.extra ?? {})])).sort();
+  for (const k of keys) add(k, before.extra?.[k] ?? '', after.extra?.[k] ?? '');
+  return out;
 }

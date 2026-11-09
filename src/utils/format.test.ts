@@ -1,4 +1,4 @@
-import { maskedPhone, prettyPhone, greetingName, flagFor, fmtInt, sameDay, splitOwnerNames, hasMultipleOwners } from './format';
+import { maskedPhone, prettyPhone, greetingName, flagFor, fmtInt, sameDay, splitOwnerNames, hasMultipleOwners, fmtArea, sqmToSqft } from './format';
 
 describe('splitOwnerNames (co-owners in one cell)', () => {
   it('splits on & / "and" / slash / plus', () => {
@@ -89,5 +89,19 @@ describe('misc formatting', () => {
 
   it('treats times either side of local midnight as different days', () => {
     expect(sameDay(new Date(2026, 6, 17, 23, 0), new Date(2026, 6, 18, 1, 0))).toBe(false);
+  });
+});
+
+describe('areas show sqft and sqm together', () => {
+  it('formats a stored sqft value in both units', () => {
+    expect(fmtArea(1076.39)).toBe('1,076 sqft / 100 sqm');
+    expect(fmtArea(2500)).toBe('2,500 sqft / 232 sqm');
+  });
+  it('a missing size is a dash', () => {
+    expect(fmtArea(undefined)).toBe('—');
+  });
+  it('sqm converts to sqft at 10.7639', () => {
+    expect(sqmToSqft(100)).toBe(1076.39);
+    expect(sqmToSqft(1)).toBe(10.76);
   });
 });

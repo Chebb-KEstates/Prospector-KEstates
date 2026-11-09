@@ -133,6 +133,18 @@ export const users = {
 
 // ── Properties ─────────────────────────────────────────────────────────────
 
+/**
+ * A list query with its sort direction made explicit. The URL builder drops
+ * `false` booleans (so an unticked filter isn't sent), which silently dropped
+ * `asc=false` too — every descending sort came back ascending. Sent as text,
+ * the server's boolean coercion reads it correctly.
+ */
+export function sortQuery(q: object): Record<string, unknown> {
+  const out = { ...(q as Record<string, unknown>) };
+  if (out.asc === false) out.asc = 'false';
+  return out;
+}
+
 export interface PropertyQuery {
   search?: string; community?: string; cluster?: string;
   state?: PropertyState | ''; beds?: number; nationality?: string;
@@ -211,7 +223,7 @@ export type PropertyEvent =
 
 export const properties = {
   async page(q: PropertyQuery, signal?: AbortSignal): Promise<Page<Property>> {
-    const r = await get<Page<Record<string, unknown>>>('/api/properties', q as Record<string, unknown>, signal);
+    const r = await get<Page<Record<string, unknown>>>('/api/properties', sortQuery(q), signal);
     return { ...r, rows: r.rows.map(Property.fromJson) };
   },
 
@@ -270,6 +282,10 @@ export const properties = {
   reclaim: (propertyIds: string[]) =>
     post<{ reclaimed: number }>('/api/properties/reclaim', { propertyIds }),
 
+  /** "Send to pool": hand back units assigned to ME (owner-linked ones go too). */
+  release: (propertyIds: string[]) =>
+    post<{ released: number }>('/api/properties/release', { propertyIds }),
+
   async undoDnc(id: string): Promise<Property> {
     return Property.fromJson(await post(`/api/properties/${id}/undo-dnc`));
   },
@@ -317,7 +333,7 @@ export interface LeadFacets {
 
 export const leads = {
   async page(q: LeadQuery, signal?: AbortSignal): Promise<Page<Lead>> {
-    const r = await get<Page<Record<string, unknown>>>('/api/leads', q as Record<string, unknown>, signal);
+    const r = await get<Page<Record<string, unknown>>>('/api/leads', sortQuery(q), signal);
     return { ...r, rows: r.rows.map(Lead.fromJson) };
   },
 
@@ -524,6 +540,8 @@ export const notifications = {
   list: () => get<{ rows: AppNotification[]; unread: number }>('/api/notifications'),
   /** Mark some (or, with no ids, all) of mine read. */
   markRead: (ids?: string[]) => post<{ marked: number }>('/api/notifications/read', ids ? { ids } : {}),
+  /** Dismiss notices for good (the × on each). */
+  dismiss: (ids: string[]) => post<{ dismissed: number }>('/api/notifications/dismiss', { ids }),
 };
 
 export const settings = {
@@ -778,6 +796,17 @@ export interface OwnerDryRun {
   newCount: number; updatedCount: number; uniqueUnits: number; callable: number;
   changes: ImportChangeTally;
   sample: { owner: string; community: string; unit: string; phone: string }[];
+  /** Matched units this import would change, field by field — for the review popup. */
+  updates: UnitUpdatePreview[];
+}
+
+/** One matched unit an import would change (see logic/importPipeline diffUnit). */
+export interface UnitUpdatePreview {
+  id: string;
+  unit: string;
+  community: string;
+  building?: string;
+  changes: { field: string; before: string; after: string }[];
 }
 
 export interface LeadDryRunSummary {
@@ -820,6 +849,8 @@ export const imports = {
     ownerMode?: 'replace' | 'patch';
     /** Re-map the set's own retained source (correct in place, no duplicates). */
     remap?: boolean;
+    /** Update review: matched units the manager unticked — left exactly as they are. */
+    skipUnitIds?: string[];
   }) => post<{ datasetId: string; imported: number }>(`/api/imports/${sessionId}/commit`, body),
 
   commitLeads: (sessionId: string, body: {

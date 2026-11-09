@@ -1,4 +1,4 @@
-import { ImportPipeline } from './importPipeline';
+import { ImportPipeline, diffUnit } from './importPipeline';
 import { ImportField, ColumnSpec, ParsedSheet } from './importModels';
 import { DataSetType, Property, PropertyState } from '../types/models';
 import { ownerKeyOf, groupByOwner } from './ownerGrouping';
@@ -592,5 +592,91 @@ describe('vendor sheet field types (Maple layout)', () => {
     ];
     const bh = new Map(ImportPipeline.buildColumns(r, 0).map(c => [c.header, c.field]));
     expect(bh.get('Community')).toBe(ImportField.community);
+  });
+});
+
+describe('sizes in sqm are converted to sqft on import', () => {
+  const run = (rows: unknown[][], columns = ImportPipeline.buildColumns(rows, 0)) => ImportPipeline.dryRun({
+    sheet: new ParsedSheet('f.xlsx', rows), headerRow: 0, columns, type: DataSetType.register,
+    communityFallback: 'Dubai Hills', datasetId: 'ds-x', existingByUnitKey: new Map<string, Property>(),
+  }).newProperties[0];
+
+  it('auto-maps sqm area headers to the sqm fields, sqft headers stay sqft', () => {
+    expect(ImportPipeline.autoMapHeader('BUA (sqm)')).toBe(ImportField.sizeSqm);
+    expect(ImportPipeline.autoMapHeader('Size m2')).toBe(ImportField.sizeSqm);
+    expect(ImportPipeline.autoMapHeader('Plot Area (sq. m)')).toBe(ImportField.plotSqm);
+    expect(ImportPipeline.autoMapHeader('Plot Size sqm')).toBe(ImportField.plotSqm);
+    expect(ImportPipeline.autoMapHeader('BUA (sqft)')).toBe(ImportField.sizeSqft);
+    expect(ImportPipeline.autoMapHeader('Plot Size (sqft)')).toBe(ImportField.plotSqft);
+    expect(ImportPipeline.autoMapHeader('Size')).toBe(ImportField.sizeSqft);
+  });
+
+  it('stores a sqm column as sqft (100 sqm → 1,076.39 sqft)', () => {
+    const p = run([
+      ['Community', 'Building', 'Unit No', 'BUA (sqm)', 'Plot Area (sqm)'],
+      ['Dubai Hills', 'T1', '101', '100', '250.5'],
+    ]);
+    expect(p.sizeSqft).toBe(1076.39);
+    expect(p.plotSqft).toBe(2696.36);
+  });
+
+  it('a sqft column is kept as it is', () => {
+    const p = run([
+      ['Community', 'Building', 'Unit No', 'BUA (sqft)'],
+      ['Dubai Hills', 'T1', '101', '1,250'],
+    ]);
+    expect(p.sizeSqft).toBe(1250);
+  });
+
+  it('the manager can switch a column to sqm in the dropdown', () => {
+    const rows = [['Community', 'Building', 'Unit No', 'Area'], ['Dubai Hills', 'T1', '101', '50']];
+    const cols = ImportPipeline.buildColumns(rows, 0);
+    expect(cols[3].field).toBe(ImportField.sizeSqft);
+    cols[3].field = ImportField.sizeSqm;
+    expect(run(rows, cols).sizeSqft).toBe(538.2);
+  });
+});
+
+describe('update review — field-by-field differences', () => {
+  const fmt = { phone: (n?: string) => n ?? '', day: (d?: string) => (d ?? '').slice(0, 10), money: (v?: number) => `AED ${v}`, size: (v?: number) => `${v} sqft` };
+  const load = (rows: unknown[][], byKey = new Map<string, Property>()) => ImportPipeline.dryRun({
+    sheet: new ParsedSheet('f.xlsx', rows), headerRow: 0, columns: ImportPipeline.buildColumns(rows, 0),
+    type: DataSetType.register, communityFallback: 'Dubai Hills', datasetId: 'ds-x', existingByUnitKey: byKey,
+  });
+  const before = load([
+    ['Community', 'Building', 'Unit No', 'Owner Name', 'Mobile', 'Bedrooms', 'View'],
+    ['Dubai Hills', 'T1', '101', 'Amir Haddad', '0501234567', '3', 'Golf'],
+  ]).newProperties[0];
+
+  it('lists exactly the fields that change, previous and new', () => {
+    const r = load([
+      ['Community', 'Building', 'Unit No', 'Owner Name', 'Mobile', 'Bedrooms', 'View'],
+      ['Dubai Hills', 'T1', '101', 'Sara Ali', '0501234567', '4', 'Golf'],
+    ], new Map([[before.unitKey, before]]));
+    const after = r.updatedProperties[0];
+    expect(after.id).toBe(before.id); // the review's id is the existing unit's id
+    expect(diffUnit(before, after, fmt)).toEqual([
+      { field: 'Owner', before: 'Amir Haddad', after: 'Sara Ali' },
+      { field: 'Beds', before: '3', after: '4' },
+    ]);
+  });
+
+  it('a re-import with nothing new lists no changes', () => {
+    const r = load([
+      ['Community', 'Building', 'Unit No', 'Owner Name', 'Mobile'],
+      ['Dubai Hills', 'T1', '101', 'Amir Haddad', ''],
+    ], new Map([[before.unitKey, before]]));
+    expect(diffUnit(before, r.updatedProperties[0], fmt)).toEqual([]);
+  });
+
+  it('shows a new number and a new uploaded column', () => {
+    const r = load([
+      ['Community', 'Building', 'Unit No', 'Mobile', 'Parking'],
+      ['Dubai Hills', 'T1', '101', '0559999999', '2 spaces'],
+    ], new Map([[before.unitKey, before]]));
+    expect(diffUnit(before, r.updatedProperties[0], fmt)).toEqual([
+      { field: 'Numbers', before: '971501234567', after: '971559999999' },
+      { field: 'Parking', before: '—', after: '2 spaces' },
+    ]);
   });
 });

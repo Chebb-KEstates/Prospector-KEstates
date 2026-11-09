@@ -639,6 +639,60 @@ test('listing info round-trips and is not clobbered by a saveProperties upsert',
   assert.equal(upd?.listingNote, 'Now listed elsewhere');
 });
 
+test("every column sorts A–Z on the server, blanks last in both directions", async () => {
+  await wipe();
+  const a = makeProperty({ unitNumber: "1", ownerName: "charlie", extra: { "Unit code": "B-2" } });
+  const b = makeProperty({ unitNumber: "2", ownerName: "Alpha", extra: { "Unit code": "A-9" } });
+  const c = makeProperty({ unitNumber: "3", ownerName: "", extra: {} });
+  const d = makeProperty({ unitNumber: "4", ownerName: "bravo", extra: { "Unit code": "C-1" } });
+  a.owner.phones = [{ label: "Mobile", number: "971500000001" }, { label: "Mobile 2", number: "971509999999" }];
+  b.owner.phones = [{ label: "Mobile", number: "971500000002" }, { label: "Mobile 2", number: "971501111111" }];
+  await saveProperties([a, b, c, d]);
+  const ids = async (sortKey: string, asc = true) =>
+    (await queryProperties({ sortKey, asc, limit: 50, offset: 0 })).rows.map(r => r.unitNumber);
+
+  // Text: case-insensitive A-Z; the blank owner is last either way.
+  assert.deepEqual(await ids("owner"), ["2", "4", "1", "3"]);
+  assert.deepEqual(await ids("owner", false), ["1", "4", "2", "3"]);
+
+  // An uploaded column whose header has a space (this used to fail outright).
+  assert.deepEqual(await ids("extra:Unit code"), ["2", "1", "4", "3"]);
+  assert.deepEqual(await ids("extra:Unit code", false), ["4", "1", "2", "3"]);
+
+  // A second number column (Mobile 2), by its label.
+  assert.deepEqual((await ids("phone:Mobile 2")).slice(0, 2), ["2", "1"]);
+
+  // Enums sort by their DISPLAYED label, not the code or ENUM order.
+  await pool.query("UPDATE properties SET state = ? WHERE id = ?", ["dnc", a.id]);       // Do not call
+  await pool.query("UPDATE properties SET state = ? WHERE id = ?", ["cooling", b.id]);   // Cooling down
+  await pool.query("UPDATE properties SET state = ? WHERE id = ?", ["assigned", d.id]);  // Assigned
+  // c stays pool → "In pool"
+  assert.deepEqual(await ids("state"), ["4", "2", "1", "3"]);
+
+  // Stage: A-Z by label, "None" counts as blank and goes last.
+  await pool.query("UPDATE properties SET stage = ? WHERE id = ?", ["prospecting", a.id]);
+  await pool.query("UPDATE properties SET stage = ? WHERE id = ?", ["listedOnline", b.id]);
+  await pool.query("UPDATE properties SET stage = ? WHERE id = ?", ["marketAppraisal", d.id]);
+  assert.deepEqual(await ids("stage"), ["2", "4", "1", "3"]);
+  assert.deepEqual(await ids("stage", false), ["1", "4", "2", "3"]);
+
+  // Notes, and the assignee by name — both newly sortable.
+  await pool.query("UPDATE properties SET notes = ? WHERE id = ?", ["zebra", a.id]);
+  await pool.query("UPDATE properties SET notes = ? WHERE id = ?", ["Apple", d.id]);
+  assert.deepEqual((await ids("notes")).slice(0, 2), ["4", "1"]);
+
+  const [brokers] = await pool.query<any[]>("SELECT id, name FROM users WHERE role = 'broker' AND active = 1 ORDER BY name LIMIT 2");
+  await pool.query("UPDATE properties SET assigned_to = ? WHERE id = ?", [brokers[1].id, a.id]);
+  await pool.query("UPDATE properties SET assigned_to = ? WHERE id = ?", [brokers[0].id, c.id]);
+  assert.deepEqual((await ids("assignee")).slice(0, 2), ["3", "1"]);
+  assert.deepEqual((await ids("assignee", false)).slice(0, 2), ["1", "3"]);
+
+  // Numbers: nulls last; an unknown key falls back to the unit order.
+  await pool.query("UPDATE properties SET beds = NULL WHERE id = ?", [b.id]);
+  assert.equal((await ids("beds", false)).at(-1), "2");
+  assert.deepEqual(await ids("nonsense"), ["1", "2", "3", "4"]);
+});
+
 test.after(async () => {
   await wipe();
   await closePool();

@@ -18,6 +18,56 @@ for what each part means for Prospector.
 
 ---
 
+## [4.7.0] — 2026-11-09
+
+### Added
+- **Review updates before they're saved.** When an import matches units that
+  already exist and would change them, a popup lists every one of those units,
+  field by field, with Previous → New. Untick a unit to leave it exactly as it
+  is. Unticked units aren't written at all: their values, data set and
+  timestamps stay the same, and nothing goes into their history. Ticked units
+  are overwritten and new units are added as before. You can filter the list
+  by text or by changed field, tick or untick everything shown, and reopen it
+  from the summary card. This works for "Update existing data" and for new
+  imports that match existing units.
+- **Sizes in sqm.** The column-mapping dropdown has two new choices: "Built-up
+  area (sq m)" and "Plot area (sq m)". A column mapped as sqm is converted on
+  import and saved as sqft. Headers that say sqm or m² are detected
+  automatically.
+- **Both units everywhere.** Sizes now display as "1,076 sqft / 100 sqm" in
+  the tables, the record, the dialer and the drill-downs.
+- **Send to pool.** A broker can hand back units assigned to them: from the
+  record ("Send to pool" next to "Assigned to you"), or in bulk by ticking rows
+  in Database → My units. The owner's other units in the same area that they
+  hold go back too. Do-not-call units stay where they are. This shows in the
+  unit history as "Sent back to the pool by …". If any selected unit belongs
+  to someone else, nothing is sent back.
+- **"New units assigned to you" notification.** A broker gets one notice per
+  assignment, from a manager's Assign or from an approved request or take-over.
+  "Open unit" opens the first unit that was picked.
+- **Dismiss notifications.** Each notification has a × that removes it for
+  good. It doesn't come back after a reload.
+
+### Changed
+- **Every unit column sorts A–Z on the server, with blanks last** in both
+  directions. Text sorts ignore case. State, outcome and stage sort by the
+  label you see, not by internal order; a stage of "None" counts as blank.
+  Notes, Assigned to, and the extra number columns (Mobile 2 …) can now be
+  sorted.
+
+### Fixed
+- **Descending sort never worked from the tables.** The request builder dropped
+  `asc=false`, so every Z–A click came back A–Z. This affected units and leads.
+- **Sorting by an uploaded column with a space in its header** (e.g. "Unit
+  code") failed on the server. The column name is now handled correctly.
+
+### Database
+- Migration `022_notification_dismiss` adds `notifications.dismissed_at`.
+  Dismissing hides a notification without deleting it, because the stage
+  follow-up sweep still reads the 24-hour reminder to time its reclaim.
+
+---
+
 ## [4.6.0] — 2026-11-03
 
 ### Added

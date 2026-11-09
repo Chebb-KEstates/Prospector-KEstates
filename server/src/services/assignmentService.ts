@@ -12,7 +12,8 @@ import { loadSettings } from '../repositories/settingsRepo';
 import { writeAudit } from '../repositories/auditRepo';
 import { findUserById } from '../repositories/userRepo';
 import type { AppUser } from '../../../src/types/user';
-import { badRequest, conflict, notFound } from '../http/errors';
+import { badRequest, conflict, notFound, forbidden } from '../http/errors';
+import { insertNotification, NotificationKind } from '../repositories/notificationRepo';
 
 /**
  * Assignment — the transactional heart of the app.
@@ -198,7 +199,39 @@ export async function assignPropertiesTx(
       propertyIds: expanded.map(p => p.id),
     }, cx);
 
+    await notifyAssigned(cx, brokerId, actorId, inPickedOrder(expanded, propertyIds), now);
+
     return { assigned: expanded.length, ownerLinkedExtra: extra, skippedOwners, skippedUnits };
+}
+
+/** Units in the order they were picked; owner-linked extras after, by unit. */
+function inPickedOrder(units: Property[], pickedIds: string[]): Property[] {
+  const rank = new Map(pickedIds.map((id, i) => [id, i]));
+  return [...units].sort((a, b) =>
+    (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity)
+    || a.unitKey.localeCompare(b.unitKey));
+}
+
+/**
+ * Tell a broker that units were just assigned to them — the sidebar bell. One
+ * notice per assignment (however many units), opening the first unit. Nobody is
+ * notified about units they assigned to themselves.
+ */
+async function notifyAssigned(
+  cx: PoolConnection, brokerId: string, actorId: string | null, units: Property[], at: string,
+): Promise<void> {
+  if (units.length === 0 || brokerId === actorId) return;
+  const labels = units.slice(0, 3).map(p => `${p.unitLabel}${p.community ? ` (${p.community})` : ''}`);
+  const more = units.length - labels.length;
+  await insertNotification({
+    userId: brokerId,
+    kind: NotificationKind.assigned,
+    propertyId: units[0].id,
+    title: units.length === 1 ? 'A new unit was assigned to you' : `${units.length} new units were assigned to you`,
+    body: labels.join(' · ') + (more > 0 ? ` and ${more} more` : '') + '. You’ll find them in Database → My units.',
+    dedupeKey: `assigned:${at}:${units[0].id}`,
+    at,
+  }, cx);
 }
 
 /**
@@ -218,6 +251,8 @@ export async function reclaimProperties(propertyIds: string[], actorId: string):
  */
 export async function reclaimPropertiesTx(
   cx: PoolConnection, propertyIds: string[], actorId: string | null, detail: string,
+  /** Only units held by this user are released (a broker's own "Send to pool"). */
+  onlyHolder?: string,
 ): Promise<number> {
   {
     const [rows] = await cx.query<Row[]>(
@@ -246,6 +281,7 @@ export async function reclaimPropertiesTx(
     const changed: typeof chosen = [];
     for (const p of [...chosen, ...linked]) {
       if (p.state === PropertyState.dnc || p.state === PropertyState.pool) continue;
+      if (onlyHolder && p.assignedTo !== onlyHolder) continue;
       p.state = PropertyState.pool;
       p.assignedTo = undefined;
       p.assignedAt = undefined;
@@ -268,6 +304,33 @@ export async function reclaimPropertiesTx(
 
     return changed.length;
   }
+}
+
+/**
+ * "Send to pool" — a broker hands units they hold back to the pool. Every chosen
+ * unit must be held by them (checked under the lock); like a manager's reclaim,
+ * the owner's other units in the same area that they hold go back with it, so an
+ * owner is never left half-held. Do-not-call units stay where they are.
+ */
+export async function releaseProperties(propertyIds: string[], me: AppUser): Promise<number> {
+  if (propertyIds.length === 0) return 0;
+  return transaction(async (cx) => {
+    const [rows] = await cx.query<Row[]>(
+      `SELECT id, state, assigned_to FROM properties
+        WHERE org_id = ? AND id IN (${propertyIds.map(() => '?').join(', ')}) FOR UPDATE`,
+      [kOrgId, ...propertyIds],
+    );
+    if (rows.length === 0) throw notFound('Those units no longer exist.');
+    // Do-not-call units of mine are allowed in the selection but stay put (the
+    // reclaim skips them) — "do not call" is permanent until a manager lifts it.
+    const notMine = rows.filter(r => r.assigned_to !== me.id);
+    if (notMine.length > 0) {
+      throw forbidden(notMine.length === rows.length && rows.length === 1
+        ? 'This unit is not assigned to you, so you can’t send it to the pool.'
+        : `${notMine.length} of those units are not assigned to you — nothing was sent to the pool.`);
+    }
+    return reclaimPropertiesTx(cx, propertyIds, me.id, `Sent back to the pool by ${me.name}`, me.id);
+  });
 }
 
 const LEAD_COLS = `
@@ -421,6 +484,7 @@ async function grantToBroker(
       (extra > 0 ? ` (incl. ${extra} owner-linked)` : ''),
     propertyIds: expanded.map(p => p.id),
   }, cx);
+  await notifyAssigned(cx, brokerId, actorId, inPickedOrder(expanded, candidates.map(p => p.id)), now);
 
   return { grant, expanded };
 }

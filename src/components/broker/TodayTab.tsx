@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useCallback, useEffect } from 'react';
 import { useAuth } from '../../state/AuthContext';
 import { useVault } from '../../state/VaultContext';
 import { PropertyState, CallOutcome } from '../../types/models';
@@ -84,8 +84,31 @@ export function TodayTab() {
   const [pageIds, setPageIds] = useState<string[]>([]);
   const [capError, setCapError] = useState<string | null>(null);
   const { ref: headerRef, height: headerH } = useStickyHeader();
+  // My own lists: tick units and "Send to pool" to hand them back.
+  const [checked, setChecked] = useState<Set<string>>(new Set());
+  const [relBusy, setRelBusy] = useState(false);
+  const [relMsg, setRelMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const clearChecked = useCallback(() => setChecked(new Set()), []);
+  useEffect(() => { setChecked(new Set()); }, [quick]);
 
   if (!user) return null;
+
+  const sendToPool = async () => {
+    const ids = Array.from(checked);
+    if (ids.length === 0 || relBusy) return;
+    if (!window.confirm(`Send ${ids.length} unit${ids.length === 1 ? '' : 's'} back to the pool? ` +
+      'They will no longer be assigned to you. Each owner’s other units in the same area that you hold go back with them.')) return;
+    setRelBusy(true); setRelMsg(null);
+    try {
+      const n = await vault.release(ids);
+      setChecked(new Set());
+      setRelMsg({ ok: true, text: n > 0
+        ? `Sent ${n} unit${n === 1 ? '' : 's'} back to the pool.`
+        : 'Nothing was sent back — do-not-call units stay where they are.' });
+    } catch (e) {
+      setRelMsg({ ok: false, text: e instanceof ApiError ? e.message : 'Could not send those to the pool. Try again.' });
+    } finally { setRelBusy(false); }
+  };
 
   // Opening a unit is an audited owner view — same as the manager Vault. The
   // record popup (with its own reveal) opens once the view is recorded.
@@ -125,6 +148,22 @@ export function TodayTab() {
         </div>
       )}
 
+      {!buyers && !everyone && (checked.size > 0 || relMsg) && (
+        <div style={{ margin: '10px 0 0', display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', fontSize: '0.8125rem' }}>
+          {checked.size > 0 && (
+            <>
+              <span><b>{checked.size}</b> selected</span>
+              <button className="btn btn-sm btn-primary" disabled={relBusy} onClick={() => void sendToPool()}
+                title="Unassign the selected units from you and put them back in the pool">
+                <Icon name="refresh" size={13} /> {relBusy ? 'Sending…' : 'Send to pool'}
+              </button>
+              <button className="btn btn-sm btn-ghost" disabled={relBusy} onClick={clearChecked}>Clear selection</button>
+            </>
+          )}
+          {relMsg && <span style={{ color: relMsg.ok ? 'var(--success)' : 'var(--error)' }}>{relMsg.text}</span>}
+        </div>
+      )}
+
       {!buyers ? (
         // "All units" (open view) is the whole vault with who holds each unit;
         // every other chip is the broker's own list. Owner details show in both
@@ -138,6 +177,10 @@ export function TodayTab() {
           defaultColumns={OPEN_VIEW ? (everyone ? ALL_UNITS_COLUMNS : OWN_COLUMNS) : undefined}
           scope={everyone ? 'all' : 'mine'}
           stickyTop={headerH}
+          // Only my own lists are selectable — "Send to pool" acts on units I hold.
+          checkedIds={everyone ? undefined : checked}
+          onCheckedChanged={everyone ? undefined : setChecked}
+          onFiltersChange={clearChecked}
           onSelect={openDetail}
           {...quickToQuery(quick)}
           headerExtra={

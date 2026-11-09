@@ -182,6 +182,9 @@ export function PropertyPopup({ propertyId, ids = [], onNavigate, onClose }: {
   const [mgrBusy, setMgrBusy] = useState(false);
   const [mgrMsg, setMgrMsg] = useState<string | null>(null);
   const [mgrConflict, setMgrConflict] = useState<{ conflictOwners: number; units: Property[] } | null>(null);
+  // "Send to pool" — the holder hands the unit back.
+  const [relBusy, setRelBusy] = useState(false);
+  const [relMsg, setRelMsg] = useState<string | null>(null);
 
   // "Next property": next in the table order, or a random one when ticked.
   const [randomize, setRandomize] = useState(() => localStorage.getItem('prospector.popup.randomizeNext') === '1');
@@ -529,6 +532,22 @@ export function PropertyPopup({ propertyId, ids = [], onNavigate, onClose }: {
     } catch { /* keep the old chip */ }
     setEventsKey(k => k + 1);
   };
+  /** "Send to pool": give a unit of mine back (its owner's same-area units go too). */
+  const sendToPool = async () => {
+    if (relBusy) return;
+    if (!window.confirm('Send this unit back to the pool? It will no longer be assigned to you. The owner’s other units in this area that you hold go back with it.')) return;
+    setRelBusy(true); setRelMsg(null);
+    try {
+      const n = await vault.release([focusedId]);
+      await refreshFocused();
+      setRelMsg(n > 0 ? `Sent ${n} unit${n === 1 ? '' : 's'} back to the pool.` : 'Nothing was sent back — a do-not-call unit stays where it is.');
+    } catch (e) {
+      setRelMsg(e instanceof ApiError ? e.message : 'Could not send that to the pool. Try again.');
+      setEventsKey(k => k + 1);
+    } finally { setRelBusy(false); }
+  };
+  useEffect(() => { setRelMsg(null); }, [focusedId]);
+
   const reclaimNow = async () => {
     if (mgrBusy) return;
     setMgrBusy(true); setMgrMsg(null);
@@ -802,7 +821,8 @@ export function PropertyPopup({ propertyId, ids = [], onNavigate, onClose }: {
             {holding && (
               <OwnershipBanner holderName={holderName} mine={!!user && holding.assignedTo === user.id}
                 isManager={isManager} state={holding.state} canWork={canWork}
-                pending={askPending} busy={askBusy} error={askErr} onRequest={() => void askForUnit()} />
+                pending={askPending} busy={askBusy} error={askErr} onRequest={() => void askForUnit()}
+                releaseBusy={relBusy} releaseMsg={relMsg} onRelease={() => void sendToPool()} />
             )}
 
             {/* Stage — the listing journey. One click sets it for the focused unit
@@ -1284,7 +1304,7 @@ function isPlainOpen(e: PropertyEvent): boolean {
  * that asks a manager for it — "Take over ownership", or "Request this unit" when
  * it's in the pool. Once asked, the button gives way to "waiting for a manager".
  */
-function OwnershipBanner({ holderName, mine, isManager, state, canWork, pending, busy, error, onRequest }: {
+function OwnershipBanner({ holderName, mine, isManager, state, canWork, pending, busy, error, onRequest, releaseBusy, releaseMsg, onRelease }: {
   holderName?: string;
   mine: boolean;
   isManager: boolean;
@@ -1294,16 +1314,28 @@ function OwnershipBanner({ holderName, mine, isManager, state, canWork, pending,
   busy: boolean;
   error: string | null;
   onRequest: () => void;
+  releaseBusy: boolean;
+  releaseMsg: string | null;
+  onRelease: () => void;
 }) {
   const held = !!holderName && state !== PropertyState.pool;
   if (canWork) {
-    const text = mine ? 'Assigned to you.'
+    const text = mine && held ? 'Assigned to you.'
       : held ? <>Assigned to <b>{holderName}</b>.</>
         : isManager ? 'In the pool — not assigned to anyone.' : '';
-    if (!text) return null;
+    // The holder can hand a unit back ("Send to pool"); do-not-call stays put.
+    const canRelease = mine && held && state !== PropertyState.dnc;
+    if (!text && !releaseMsg) return null;
     return (
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0, fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-        <Icon name="user" size={14} /> <span>{text}</span>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', flexShrink: 0, fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+        {text && <><Icon name="user" size={14} /> <span>{text}</span></>}
+        {canRelease && (
+          <button className="btn btn-sm" disabled={releaseBusy} onClick={onRelease}
+            title="Unassign this unit from you and put it back in the pool">
+            <Icon name="refresh" size={13} /> {releaseBusy ? 'Sending…' : 'Send to pool'}
+          </button>
+        )}
+        {releaseMsg && <span style={{ color: 'var(--text)' }}>{releaseMsg}</span>}
       </div>
     );
   }
@@ -1333,6 +1365,7 @@ function OwnershipBanner({ holderName, mine, isManager, state, canWork, pending,
           </>
         )}
         {error && <div style={{ color: 'var(--error)', marginTop: 2 }}>{error}</div>}
+        {!error && releaseMsg && <div style={{ color: 'var(--success)', marginTop: 2, fontWeight: 600 }}>{releaseMsg}</div>}
       </div>
       {dnc ? (
         <span style={{ fontSize: '0.76rem', color: 'var(--error)', fontWeight: 600 }}>Do not call — can’t be requested</span>

@@ -336,6 +336,101 @@ test('REGRESSION: updating with a different column mapping does not duplicate', 
   assert.equal(a101.notes, 'keen seller', 'broker note preserved');
 });
 
+test("update review: the preview lists each changed unit, and only ticked ones are written", async () => {
+  await wipe();
+  const first = await stageUpload({ fileName: "register.xlsx", bytes: xlsxBuffer(FILE_ROWS), module: DataModule.owners, userId });
+  const { datasetId } = await commitOwners({
+    sessionId: first.sessionId, userId, sheetIndex: 0, headerRow: 0,
+    columns: first.columns as ColumnSpec[], type: DataSetType.register,
+    communityFallback: "Palm Views", datasetName: "V1", source: "Vendor",
+  });
+  const before = (await queryProperties({ limit: 100, offset: 0 })).rows;
+  const u101 = before.find(p => p.unitNumber === "101")!;
+  const u102 = before.find(p => p.unitNumber === "102")!;
+
+  // 101 and 102 both change; 201 is identical; 301 is brand new.
+  const rows: unknown[][] = [
+    HEADERS,
+    ["Palm Views", "Tower A", "101", "Aisha Rahman-Ali", "0501234567", 2],
+    ["Palm Views", "Tower A", "102", "Bilal Khan", "0507654321", 4],
+    ["Palm Views", "Tower B", "201", "Chen Wei", "", 1],
+    ["Palm Views", "Tower B", "301", "Dana Noor", "0551112222", 2],
+  ];
+  const s2 = await stageUpload({ fileName: "v2.xlsx", bytes: xlsxBuffer(rows), module: DataModule.owners, userId });
+  const preview = await dryRunOwners({
+    sessionId: s2.sessionId, userId, sheetIndex: 0, headerRow: 0,
+    columns: s2.columns as ColumnSpec[], type: DataSetType.register,
+    communityFallback: "Palm Views", targetDatasetId: datasetId,
+  });
+  assert.equal(preview.updatedCount, 3);
+  assert.equal(preview.newCount, 1);
+  assert.deepEqual(preview.updates.map(u => u.id).sort(), [u101.id, u102.id].sort(), "the unchanged unit is not listed");
+  const r101 = preview.updates.find(u => u.id === u101.id)!;
+  assert.deepEqual(r101.changes, [{ field: "Owner", before: "Aisha Rahman", after: "Aisha Rahman-Ali" }]);
+  const r102 = preview.updates.find(u => u.id === u102.id)!;
+  assert.deepEqual(r102.changes, [{ field: "Beds", before: "3", after: "4" }]);
+
+  // Untick 102: it must stay exactly as it was. 101 is overwritten; 301 is added.
+  const stamp102 = (await pool.query<any[]>("SELECT updated_at, beds FROM properties WHERE id = ?", [u102.id]))[0][0];
+  await commitOwners({
+    sessionId: s2.sessionId, userId, sheetIndex: 0, headerRow: 0,
+    columns: s2.columns as ColumnSpec[], type: DataSetType.register,
+    communityFallback: "Palm Views", datasetName: "", source: "", targetDatasetId: datasetId,
+    skipUnitIds: [u102.id],
+  });
+  const after = (await queryProperties({ limit: 100, offset: 0 })).rows;
+  assert.equal(after.length, 4, "the new unit landed");
+  assert.equal(after.find(p => p.id === u101.id)!.owner.name, "Aisha Rahman-Ali", "ticked: overwritten");
+  const a102 = (await pool.query<any[]>("SELECT updated_at, beds FROM properties WHERE id = ?", [u102.id]))[0][0];
+  assert.equal(Number(a102.beds), 3, "unticked: value kept");
+  assert.equal(String(a102.updated_at), String(stamp102.updated_at), "unticked: not even touched");
+  const hist102 = await listAuditForProperty(u102.id);
+  assert.ok(!hist102.some(e => e.action === "update"), "no change history for an unticked unit");
+});
+
+test("update review: a fresh import that matches existing units honours the skip too", async () => {
+  await wipe();
+  const first = await stageUpload({ fileName: "register.xlsx", bytes: xlsxBuffer(FILE_ROWS), module: DataModule.owners, userId });
+  const { datasetId: ds1 } = await commitOwners({
+    sessionId: first.sessionId, userId, sheetIndex: 0, headerRow: 0,
+    columns: first.columns as ColumnSpec[], type: DataSetType.register,
+    communityFallback: "Palm Views", datasetName: "V1", source: "Vendor",
+  });
+  const u101 = (await queryProperties({ limit: 100, offset: 0 })).rows.find(p => p.unitNumber === "101")!;
+  const rows: unknown[][] = [HEADERS, ["Palm Views", "Tower A", "101", "New Owner", "0501234567", 2]];
+  const s2 = await stageUpload({ fileName: "other.xlsx", bytes: xlsxBuffer(rows), module: DataModule.owners, userId });
+  const preview = await dryRunOwners({
+    sessionId: s2.sessionId, userId, sheetIndex: 0, headerRow: 0,
+    columns: s2.columns as ColumnSpec[], type: DataSetType.register, communityFallback: "Palm Views",
+  });
+  assert.equal(preview.updates.length, 1);
+  await commitOwners({
+    sessionId: s2.sessionId, userId, sheetIndex: 0, headerRow: 0,
+    columns: s2.columns as ColumnSpec[], type: DataSetType.register,
+    communityFallback: "Palm Views", datasetName: "V2", source: "Vendor", skipUnitIds: [u101.id],
+  });
+  const kept = (await queryProperties({ limit: 100, offset: 0 })).rows.find(p => p.id === u101.id)!;
+  assert.equal(kept.owner.name, "Aisha Rahman", "owner unchanged");
+  assert.equal(kept.datasetId, ds1, "still in its own data set");
+});
+
+test("a size column in sqm is stored as sqft", async () => {
+  await wipe();
+  const rows: unknown[][] = [
+    ["Community", "Building Name", "Unit Number", "Owner Name", "BUA (sqm)"],
+    ["Palm Views", "Tower A", "101", "Aisha Rahman", 100],
+  ];
+  const s = await stageUpload({ fileName: "sqm.xlsx", bytes: xlsxBuffer(rows), module: DataModule.owners, userId });
+  const cols = s.columns as ColumnSpec[];
+  assert.equal(cols[4].field, ImportField.sizeSqm, "auto-detected as sqm");
+  await commitOwners({
+    sessionId: s.sessionId, userId, sheetIndex: 0, headerRow: 0, columns: cols,
+    type: DataSetType.register, communityFallback: "Palm Views", datasetName: "Sqm", source: "Vendor",
+  });
+  const p = (await queryProperties({ limit: 10, offset: 0 })).rows[0];
+  assert.equal(p.sizeSqft, 1076.39);
+});
+
 test.after(async () => {
   await wipe();
   await pool.query('DELETE FROM users WHERE email LIKE ?', ['%@test.local']);

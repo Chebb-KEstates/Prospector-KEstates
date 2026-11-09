@@ -12,7 +12,11 @@ export enum ImportField {
   floor = 'floor',
   beds = 'beds',
   sizeSqft = 'sizeSqft',
+  /** Built-up area given in sqm — converted to sqft on import. */
+  sizeSqm = 'sizeSqm',
   plotSqft = 'plotSqft',
+  /** Plot area given in sqm — converted to sqft on import. */
+  plotSqm = 'plotSqm',
   transactionDate = 'transactionDate',
   transactionValue = 'transactionValue',
   saleType = 'saleType',
@@ -39,7 +43,9 @@ export const ImportFieldLabel: Record<ImportField, string> = {
   [ImportField.floor]: 'Floor',
   [ImportField.beds]: 'Bedrooms',
   [ImportField.sizeSqft]: 'Built-up area (sq ft)',
+  [ImportField.sizeSqm]: 'Built-up area (sq m → saved as sq ft)',
   [ImportField.plotSqft]: 'Plot area (sq ft)',
+  [ImportField.plotSqm]: 'Plot area (sq m → saved as sq ft)',
   [ImportField.transactionDate]: 'Transaction date',
   [ImportField.transactionValue]: 'Transaction value (AED)',
   [ImportField.saleType]: 'Sale type (Initial / Resale)',

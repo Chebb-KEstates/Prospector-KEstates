@@ -25,9 +25,19 @@ export function fmtAed(v?: number): string {
   }).format(v);
 }
 
+/** 1 square metre in square feet. Sizes are STORED in sqft; sqm is derived. */
+export const SQFT_PER_SQM = 10.7639104;
+
+/** A size given in sqm, as the sqft we store (kept to 2 decimals). */
+export function sqmToSqft(sqm: number): number {
+  return Math.round(sqm * SQFT_PER_SQM * 100) / 100;
+}
+
+/** An area (stored in sqft) shown in both units: "1,076 sqft / 100 sqm". */
 export function fmtArea(v?: number): string {
   if (v == null) return '—';
-  return new Intl.NumberFormat('en-AE').format(v) + ' sqft';
+  const n = new Intl.NumberFormat('en-AE', { maximumFractionDigits: 0 });
+  return `${n.format(v)} sqft / ${n.format(v / SQFT_PER_SQM)} sqm`;
 }
 
 export function maskedPhone(phone?: string): string {

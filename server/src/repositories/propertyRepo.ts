@@ -2,6 +2,7 @@ import type { PoolConnection } from 'mysql2/promise';
 import { pool, Row, toDb, fromDb } from '../db/pool';
 import {
   Property, OwnerInfo, PropertyState, PropertyStage, CallOutcome, VaultSettings, kOrgId, toPropertyStage,
+  PropertyStateLabel, PropertyStageLabel, CallOutcomeLabel,
 } from '../../../src/types/models';
 import type { PhoneEntry } from '../../../src/types/models';
 import { ownerKeyOf } from '../../../src/logic/ownerGrouping';
@@ -419,25 +420,78 @@ export interface PropertyQuery extends PropertyFilter {
  * protect you. Anything not in this map (or matching `extra:<header>`) is
  * ignored and falls back to the unit sort.
  */
+/** Text, A–Z ignoring case; an empty cell counts as blank (sorted last). */
+const text = (col: string) => `LOWER(NULLIF(TRIM(${col}), ''))`;
+
+/**
+ * An enum column ordered by its DISPLAYED label, A–Z — not by the internal code
+ * or the ENUM declaration order. `blank` codes (e.g. stage "none") sort last.
+ * The codes come from our own enums, never from the request; the guard keeps it so.
+ */
+function byLabel(col: string, labels: Record<string, string>, blank: string[] = []): string {
+  const codes = Object.keys(labels).filter(c => !blank.includes(c))
+    .sort((a, b) => labels[a].localeCompare(labels[b], 'en', { sensitivity: 'base' }));
+  for (const c of codes) if (!/^\w+$/.test(c)) throw new Error(`unsafe enum code ${c}`);
+  // FIELD() is 1-based; anything not listed (NULL, a blank code) is 0 → NULL → last.
+  return `NULLIF(FIELD(${col}, ${codes.map(c => `'${c}'`).join(', ')}), 0)`;
+}
+
 const SORTABLE: Record<string, string> = {
-  owner: 'LOWER(owner_name)',
-  mobile: 'LOWER(owner_phone)',
+  owner: text('owner_name'),
+  mobile: text('owner_phone'),
   beds: 'beds',
   size: 'size_sqft',
   plotSize: 'plot_sqft',
-  type: 'LOWER(property_type)',
+  type: text('property_type'),
   lastTx: 'last_transaction_date',
   tenancy: 'rent_end',
-  outcome: 'last_outcome',
+  outcome: byLabel('last_outcome', CallOutcomeLabel),
   calledAt: 'last_called_at',
   followUp: 'next_follow_up_at',
-  state: 'state',
-  nationality: 'LOWER(owner_nationality)',
-  attempts: 'call_attempts',
+  state: byLabel('state', PropertyStateLabel),
+  nationality: text('owner_nationality'),
+  attempts: 'NULLIF(call_attempts, 0)',
   assignedAt: 'assigned_at',
   createdAt: 'created_at',
-  stage: 'stage',
+  stage: byLabel('stage', PropertyStageLabel, [PropertyStage.none]),
+  notes: text('notes'),
+  // Who holds the unit, by name; unassigned units last.
+  assignee: `(SELECT ${text('u.name')} FROM users u WHERE u.id = properties.assigned_to)`,
 };
+
+/**
+ * The ORDER BY for a column sort. Every column sorts the same way: by its value
+ * in the chosen direction, with BLANKS LAST either way, then by the unit order so
+ * ties (and pages) are stable. `extra:<header>` (an uploaded column) and
+ * `phone:<label>` (Mobile 2, Mobile 3 …) carry a bound parameter — the header
+ * from the request never reaches the SQL text.
+ */
+export function orderByFor(sortKey: string | undefined, asc: boolean): { sql: string; params: unknown[] } {
+  const dir = asc ? 'ASC' : 'DESC';
+  let expr: string | undefined;
+  const params: unknown[] = [];
+  if (sortKey && sortKey.startsWith('extra:')) {
+    const header = sortKey.slice('extra:'.length);
+    // A quoted JSON path member, so headers with spaces or dots work ("Unit code").
+    params.push(`$."${header.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`);
+    expr = text('JSON_UNQUOTE(JSON_EXTRACT(extra, ?))');
+  } else if (sortKey && sortKey.startsWith('phone:')) {
+    const label = sortKey.slice('phone:'.length).replace(/[\\%_]/g, m => '\\' + m);
+    params.push(label);
+    // The number whose label matches: JSON_SEARCH finds "$[i].label" → read "$[i].number".
+    expr = `NULLIF(JSON_UNQUOTE(JSON_EXTRACT(owner_phones, CONCAT(SUBSTRING_INDEX(
+      JSON_UNQUOTE(JSON_SEARCH(owner_phones, 'one', ?, NULL, '$[*].label')), '.', 1), '.number'))), '')`;
+  } else if (sortKey) {
+    expr = SORTABLE[sortKey];
+  }
+  if (!expr) return { sql: unitSort(asc ? 'ASC' : 'DESC'), params: [] };
+  // MySQL has no NULLS LAST — "x IS NULL" sorts false (0) before true (1).
+  // The expression is repeated, so a bound parameter is repeated with it.
+  return {
+    sql: `(${expr}) IS NULL, ${expr} ${dir}, ${unitSort()}`,
+    params: [...params, ...params],
+  };
+}
 
 /**
  * The unit ordering: community → cluster → building → unit (or plot) number,
@@ -621,29 +675,10 @@ export async function queryProperties(q: PropertyQuery): Promise<PropertyPage> {
   );
   const total = Number(countRows[0].n);
 
-  const dir = q.asc === false ? 'DESC' : 'ASC';
-  let orderBy: string;
-
-  if (q.sortKey && q.sortKey.startsWith('extra:')) {
-    // Dynamic upload columns live in JSON; sort by the extracted scalar.
-    // The header is bound as a parameter — never interpolated into the path.
-    orderBy = `LOWER(JSON_UNQUOTE(JSON_EXTRACT(extra, CONCAT('$.', ?)))) ${dir}, ${unitSort()}`;
-    const header = q.sortKey.slice('extra:'.length);
-    const [rows] = await pool.query<Row[]>(
-      `SELECT ${COLS} FROM properties WHERE ${whereSql} ORDER BY ${orderBy} LIMIT ? OFFSET ?`,
-      [...params, header, q.limit, q.offset],
-    );
-    return { rows: rows.map(toProperty), total };
-  }
-
-  const mapped = q.sortKey ? SORTABLE[q.sortKey] : undefined;
-  orderBy = mapped
-    ? `${mapped} ${dir}, ${unitSort()}`
-    : unitSort(dir);
-
+  const order = orderByFor(q.sortKey, q.asc !== false);
   const [rows] = await pool.query<Row[]>(
-    `SELECT ${COLS} FROM properties WHERE ${whereSql} ORDER BY ${orderBy} LIMIT ? OFFSET ?`,
-    [...params, q.limit, q.offset],
+    `SELECT ${COLS} FROM properties WHERE ${whereSql} ORDER BY ${order.sql} LIMIT ? OFFSET ?`,
+    [...params, ...order.params, q.limit, q.offset],
   );
   return { rows: rows.map(toProperty), total };
 }

@@ -186,6 +186,8 @@ export default async function importRoutes(app: FastifyInstance) {
   });
 
   app.post('/api/imports/:id/commit', {
+    // The update review may send a long list of unticked unit ids.
+    bodyLimit: 8 * 1024 * 1024,
     preHandler: [app.authenticate, app.requirePermission(Permission.manageData)],
     schema: {
       params: { type: 'object', required: ['id'], properties: { id: { type: 'string', maxLength: 64 } } },
@@ -208,6 +210,8 @@ export default async function importRoutes(app: FastifyInstance) {
           targetDatasetId: { type: 'string', maxLength: 64 },
           ownerMode: { type: 'string', enum: ['replace', 'patch'] },
           remap: { type: 'boolean' },
+          // Update review: matched units the manager unticked — left untouched.
+          skipUnitIds: { type: 'array', maxItems: 200000, items: { type: 'string', maxLength: 64 } },
         },
       },
     },
@@ -218,6 +222,7 @@ export default async function importRoutes(app: FastifyInstance) {
       type?: DataSetType; communityFallback?: string;
       datasetName?: string; source?: string; cost?: number;
       targetDatasetId?: string; ownerMode?: 'replace' | 'patch'; remap?: boolean;
+      skipUnitIds?: string[];
     };
     const userId = req.currentUser!.id;
     const sheetIndex = body.sheetIndex ?? 0;
@@ -240,6 +245,7 @@ export default async function importRoutes(app: FastifyInstance) {
         targetDatasetId: body.targetDatasetId,
         ownerMode: body.ownerMode,
         remap: body.remap,
+        skipUnitIds: body.skipUnitIds,
       });
     }
     return commitLeads({

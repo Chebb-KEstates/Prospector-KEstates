@@ -42,7 +42,19 @@ export function useNotifications() {
     } catch { /* still unread — shown again next time */ }
   }, []);
 
-  return { rows, unread, refresh, markAllRead };
+  /** Dismiss one notice for good — gone at once; restored if the server says no. */
+  const dismiss = useCallback(async (id: string) => {
+    const gone = rows.find(n => n.id === id);
+    setRows(prev => prev.filter(n => n.id !== id));
+    if (gone && !gone.readAt) setUnread(u => Math.max(0, u - 1));
+    try {
+      await api.notifications.dismiss([id]);
+    } catch {
+      void refresh(); // not dismissed after all — show it again
+    }
+  }, [rows, refresh]);
+
+  return { rows, unread, refresh, markAllRead, dismiss };
 }
 
 /**
@@ -50,10 +62,12 @@ export function useNotifications() {
  * read when the panel is closed (so the "new" highlight is visible while it's
  * open). A notice about a unit has "Open unit", which opens its record.
  */
-export function NotificationsPanel({ rows, onClose, onOpenUnit }: {
+export function NotificationsPanel({ rows, onClose, onOpenUnit, onDismiss }: {
   rows: api.AppNotification[];
   onClose: () => void;
   onOpenUnit: (propertyId: string) => void;
+  /** The × on a notice: dismiss it for good. */
+  onDismiss: (id: string) => void;
 }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); onClose(); } };
@@ -94,6 +108,10 @@ export function NotificationsPanel({ rows, onClose, onOpenUnit }: {
                     )}
                   </div>
                 </div>
+                <button className="btn btn-icon btn-sm btn-ghost" onClick={() => onDismiss(n.id)}
+                  aria-label={`Dismiss: ${n.title}`} title="Dismiss" style={{ flexShrink: 0, marginTop: -2 }}>
+                  <Icon name="x" size={14} />
+                </button>
               </div>
             </div>
           ))}
