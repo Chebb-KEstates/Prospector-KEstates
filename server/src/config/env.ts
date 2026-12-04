@@ -1,7 +1,14 @@
+import * as fs from 'fs';
 import * as path from 'path';
 import * as dotenv from 'dotenv';
 
-dotenv.config({ path: path.resolve(__dirname, '../../.env') });
+// server/.env, found from either layout: src/config/ under tsx, or
+// dist/server/src/config/ when compiled (`npm run build` + `npm start`).
+const envFile = [
+  path.resolve(__dirname, '../../.env'),
+  path.resolve(__dirname, '../../../../.env'),
+].find(p => fs.existsSync(p));
+dotenv.config(envFile ? { path: envFile } : {});
 
 function required(name: string): string {
   const v = process.env[name];
