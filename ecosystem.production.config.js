@@ -24,7 +24,9 @@ module.exports = {
       name: "prospector-backend",
       cwd: __dirname + "/server",
       script: "dist/server/src/server.js",
-      node_args: "--max-old-space-size=768",
+      // -r dotenv/config loads server/.env (cwd) before any app code, so the
+      // env is there whichever env.ts version is deployed.
+      node_args: "-r dotenv/config --max-old-space-size=768",
       // NODE_ENV stays whatever server/.env says: flipping it to production also
       // turns on trustProxy, which changes req.ip for rate limits and IP locks.
       max_memory_restart: "900M",
