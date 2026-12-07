@@ -532,10 +532,10 @@ export function PropertyPopup({ propertyId, ids = [], onNavigate, onClose }: {
     } catch { /* keep the old chip */ }
     setEventsKey(k => k + 1);
   };
-  /** "Send to pool": give a unit of mine back (its owner's same-area units go too). */
+  /** "Send to pool": give this one unit of mine back; the owner's other units stay. */
   const sendToPool = async () => {
     if (relBusy) return;
-    if (!window.confirm('Send this unit back to the pool? It will no longer be assigned to you. The owner’s other units in this area that you hold go back with it.')) return;
+    if (!window.confirm('Send this unit back to the pool? It will no longer be assigned to you. The owner’s other units stay with you.')) return;
     setRelBusy(true); setRelMsg(null);
     try {
       const n = await vault.release([focusedId]);
@@ -868,7 +868,7 @@ export function PropertyPopup({ propertyId, ids = [], onNavigate, onClose }: {
               }}>
                 <span style={{ fontSize: '0.68rem', textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--text-tertiary)', fontWeight: 600 }}>Manager actions</span>
                 <button className="btn btn-sm" disabled={mgrBusy} onClick={() => void reclaimNow()}
-                  title="Return this owner's units in this area to the pool">
+                  title="Return this unit to the pool (the owner's other units stay where they are)">
                   <Icon name="refresh" size={13} /> Reclaim to pool
                 </button>
                 <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>

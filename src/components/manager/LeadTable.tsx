@@ -6,6 +6,7 @@ import { useTableLayout, ColumnsDialog } from '../common/tableLayout';
 import { fmtDate, fmtInt } from '../../utils/format';
 import { useVault } from '../../state/VaultContext';
 import { useLeadPage, useLeadFacetsOrEmpty } from '../../data/hooks';
+import { useSharedSearch } from '../../data/sharedSearch';
 
 /**
  * The buyer-leads table — same platform as the owner table: filter bar,
@@ -51,7 +52,7 @@ export function LeadTable({
   const { userById } = useVault();
   const selectable = !!checkedIds && !!onCheckedChanged;
 
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useSharedSearch('leads');
   const [state, setState] = useState<PropertyState | ''>('');
   const [project, setProject] = useState('');
   const [source, setSource] = useState('');
@@ -171,7 +172,8 @@ export function LeadTable({
       }}>
         <div style={{ position: 'relative' }}>
           <Icon name="search" size={15} style={{ position: 'absolute', left: 9, top: 9, color: 'var(--text-tertiary)' }} />
-          <input className="input" style={{ width: 220, paddingLeft: 30 }} placeholder="Search name, email, project…" value={search} onChange={e => setSearch(e.target.value)} />
+          <input className="input" style={{ width: 220, paddingLeft: 30 }} placeholder="Search name, phone, email, project…"
+            title="Every word must match: e.g. “emaar ahmed” or a phone number" value={search} onChange={e => setSearch(e.target.value)} />
         </div>
         {!fixedState && facets.states.length > 1 && (
           <select className="input" style={sel} value={state} onChange={e => setState(e.target.value as PropertyState | '')}>

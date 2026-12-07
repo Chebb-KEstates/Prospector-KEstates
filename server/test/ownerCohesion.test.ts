@@ -98,7 +98,7 @@ test('reassigning one unit moves the whole same-area group; other areas untouche
   void C; void D;
 });
 
-test('reclaiming one unit reclaims the whole same-area group', async () => {
+test('a manager reclaiming one unit reclaims only that unit — the owner\'s other units stay', async () => {
   const ds = await seed(OWNER_MAP);
   const { at } = await load(ds);
   const A = at('101', 'Marina'), B = at('102', 'Marina');
@@ -107,8 +107,8 @@ test('reclaiming one unit reclaims the whole same-area group', async () => {
   await reclaimProperties([A.id], manager);
   const after = await load(ds);
   assert.equal(after.at('101', 'Marina').state, PropertyState.pool, 'A reclaimed');
-  assert.equal(after.at('102', 'Marina').state, PropertyState.pool, 'B reclaimed with the group');
-  assert.equal(after.at('102', 'Marina').assignedTo, undefined);
+  assert.equal(after.at('102', 'Marina').state, PropertyState.assigned, 'B stays with the broker');
+  assert.equal(after.at('102', 'Marina').assignedTo, brokerX);
 });
 
 test('a "do not call" applies to the whole owner in that area (held and pooled)', async () => {

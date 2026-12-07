@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Permission } from '../../../src/types/user';
 import { PropertyState, PropertyStage, PropertyStageLabel, PROPERTY_STAGES, BatchRequest, RequestKind, kOrgId } from '../../../src/types/models';
 import {
-  queryProperties, propertyFacets, findPropertyById, findAssignedTo,
+  queryProperties, propertyFacets, findPropertyById, findAssignedTo, findUnseenAssigned,
   updatePropertyNotes, updateListingInfo, findByOwnerKey, updatePropertyStage, timedHoldStates,
 } from '../repositories/propertyRepo';
 import { transaction } from '../db/pool';
@@ -816,8 +816,8 @@ export default async function propertyRoutes(app: FastifyInstance) {
 
   /**
    * "Send to pool" — the caller hands back units assigned to THEM (anyone may,
-   * for their own units; a manager uses Reclaim for anyone's). The owner's other
-   * units in the same area that they hold go back too.
+   * for their own units; a manager uses Reclaim for anyone's). Only the chosen
+   * units go; the owner's other units stay with the caller.
    */
   app.post('/api/properties/release', {
     preHandler: [app.authenticate],
@@ -852,6 +852,14 @@ export default async function propertyRoutes(app: FastifyInstance) {
     const p = await undoDnc(id, req.currentUser!.id);
     return serializeProperty(p);
   });
+
+  /**
+   * Units newly assigned to the caller that they haven't opened yet — the red
+   * dots in My units. Opening a unit's record (an audited view) clears its dot.
+   */
+  app.get('/api/properties/unseen', {
+    preHandler: [app.authenticate],
+  }, async (req) => ({ ids: await findUnseenAssigned(req.currentUser!.id) }));
 
   /** A broker's own assigned set, unpaginated — the dialer builds its stops from this. */
   app.get('/api/properties/mine', {

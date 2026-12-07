@@ -114,6 +114,19 @@ export function applyOutcome(
       p.assignmentExpiresAt = undefined;
       break;
   }
+
+  // A call never makes anyone the holder. With open view, anyone may log a call
+  // on a POOL unit; "interested" used to move it to `portfolio` with nobody
+  // holding it — out of the pool, owned by no one, so a request for it could
+  // never be approved. An unheld unit records the outcome and stays in the pool
+  // (cooling and DNC need no holder and still apply). Ownership moves only by
+  // assignment, an approved request or a take-over.
+  if (!p.assignedTo && (p.state === PropertyState.assigned || p.state === PropertyState.portfolio
+      || p.state === PropertyState.pool)) {
+    p.state = PropertyState.pool;
+    p.portfolioSince = undefined;
+    p.assignmentExpiresAt = undefined;
+  }
 }
 
 /** The deadline set when a unit is freshly assigned to a broker.

@@ -18,6 +18,58 @@ for what each part means for Prospector.
 
 ---
 
+## [4.8.0] — 2026-12-07
+
+### Added
+- **Search by phone number, word by word.** The unit search now splits what you
+  type on spaces, and every word must be found somewhere: "sidra 130" or
+  "130 sidra" both find unit 130 in Sidra. A phone number is found however it's
+  typed (+971 50 446 5708, 0504465708, 504465708), on any of the owner's
+  numbers. Short numbers such as a unit number don't match phones. Phone and
+  owner aren't searchable where owner details are hidden. The leads search
+  follows the same rules.
+- **Search is kept between lists.** What you type stays when you switch between
+  All units, My units and the Pool, for as long as the tab is open.
+- **Red dots on new units.** In My units, a unit assigned to you in the last 14
+  days that you haven't opened yet shows a red dot and a bold name, and the
+  header says "N new — not opened yet". Each dot goes as soon as you open that
+  unit, from the list, "Next property" or a notification.
+- **Resizable columns on every table.** Drag a column header's right edge to
+  resize it. Each table remembers its widths in that browser. Double-click the
+  edge to go back to the automatic width. Dragging never sorts the column.
+- **One-address production setup** (`serve-frontend.js`,
+  `ecosystem.production.config.js`). The built app and its API are served from
+  the same address, so the login cookie is first-party. Safari, and every
+  browser on iPhone and iPad (Chrome included), block it when the API is on
+  another site, which signed users straight back out.
+
+### Changed
+- **Send to pool and Reclaim act on the chosen units only.** The owner's other
+  units in the same area now stay where they are. The automatic stage
+  follow-up reclaim still returns an owner's whole group together.
+- **A notification about a unit is read when you tap "Open unit"**, not when
+  you close the panel, so a unit you haven't looked at stays highlighted.
+  Notifications without a unit are still marked read on closing the panel.
+- Older browsers are supported by the development build too, and pop-ups fit
+  screens narrower than 320px.
+
+### Fixed
+- **Approving a request granted nothing ("Granted 0 of 1") and the unit showed
+  "Assigned" with nobody holding it.** Since anyone may log calls (open view),
+  logging "Interested" on a **pool** unit moved it into the portfolio with no
+  holder. It had left the pool, so no request for it could be approved. A call
+  on a unit nobody holds now records the outcome and keeps the unit in the pool;
+  "Not interested" and "Do not call" still apply.
+- The compiled backend (`npm run build` + `node dist/...`) now finds
+  `server/.env`.
+
+### Data
+- **Repair, automatic.** The housekeeping sweep, which runs at every start and
+  every 15 minutes, returns any unit marked held with nobody holding it to the
+  pool. Each repaired unit gets a "Back in the pool — a call had moved it out of
+  the pool with nobody holding it" line in its history. Their requests can then
+  be approved. No migration needed.
+
 ## [4.7.0] — 2026-11-09
 
 ### Added

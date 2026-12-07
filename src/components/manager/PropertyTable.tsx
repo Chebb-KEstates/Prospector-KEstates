@@ -5,6 +5,7 @@ import { Icon } from '../common/Icon';
 import { useTableLayout, ColumnsDialog } from '../common/tableLayout';
 import { FilterField, NumberRange, CalledPeriod, CALLED_PERIODS, calledRange } from '../common/propertyFilters';
 import { usePropertyPage, usePropertyFacetsOrEmpty } from '../../data/hooks';
+import { useSharedSearch } from '../../data/sharedSearch';
 import { useVault } from '../../state/VaultContext';
 import { fmtDate, fmtDateTime, fmtAed, fmtArea, fmtInt, splitOwnerNames } from '../../utils/format';
 
@@ -194,6 +195,8 @@ interface Props {
   allowColumns?: string[];
   /** The columns shown before the user customises (overrides the mode default). */
   defaultColumns?: string[];
+  /** Units to flag as new — a red dot and bold unit name (newly assigned, not yet opened). */
+  markedIds?: Set<string>;
 }
 
 const PAGE_SIZES = [10, 25, 50, 100, 250];
@@ -203,14 +206,15 @@ export function PropertyTable({
   forcedOutcome, dueOnly, interestedOnly, expiringSoon, includeInactive,
   onSelect, selectedId, teaser, hideOwner, prefsKey,
   checkedIds, onCheckedChanged, onFiltersChange, headerExtra, stickyTop = 0, showAssignee, allowColumns,
-  defaultColumns,
+  defaultColumns, markedIds,
 }: Props) {
   const ownerHidden = !!teaser || !!hideOwner;
   const selectable = !!checkedIds && !!onCheckedChanged;
   const { brokers, userById, settings } = useVault();
 
   // ── Filters ──
-  const [search, setSearch] = useState('');
+  // Shared by every units table, so switching All units ↔ My units keeps it.
+  const [search, setSearch] = useSharedSearch('units');
   const [community, setCommunity] = useState('');
   const [cluster, setCluster] = useState('');
   const [state, setState] = useState<PropertyState | ''>('');
@@ -416,7 +420,7 @@ export function PropertyTable({
     const cls = [col.sortable ? 'sortable' : '', active ? 'active' : '', col.numeric ? 'num' : '']
       .filter(Boolean).join(' ');
     return (
-      <th key={k} onClick={() => sortOn(k)} className={cls || undefined}>
+      <th key={k} data-col={k} onClick={() => sortOn(k)} className={cls || undefined}>
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3, verticalAlign: 'middle' }}>
           {col.label}
           {active && <Icon name={asc ? 'chevronRight' : 'chevronLeft'} size={11} style={{ transform: asc ? 'rotate(-90deg)' : 'rotate(90deg)' }} />}
@@ -462,7 +466,8 @@ export function PropertyTable({
       }}>
         <div style={{ position: 'relative' }}>
           <Icon name="search" size={15} style={{ position: 'absolute', left: 9, top: 9, color: 'var(--text-tertiary)' }} />
-          <input className="input" style={{ width: 220, paddingLeft: 30 }} placeholder={teaser ? 'Search community, unit…' : 'Search unit, plot, owner…'} value={search} onChange={e => setSearch(e.target.value)} />
+          <input className="input" style={{ width: 220, paddingLeft: 30 }} placeholder={ownerHidden ? 'Search community, unit…' : 'Search unit, owner, phone…'}
+            title="Every word must match: e.g. “sidra 130” or a phone number" value={search} onChange={e => setSearch(e.target.value)} />
         </div>
         {!fixedState && facets.states.length > 1 && (
           <select className="input" style={sel} value={state} onChange={e => setState(e.target.value as PropertyState | '')}>
@@ -619,7 +624,7 @@ export function PropertyTable({
       {/* Table — a real <table> so columns auto-size to content and align. */}
       <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
         <div style={{ overflowX: 'auto' }}>
-          <table className="vault-table dense">
+          <table className="vault-table dense" data-resize-key={prefsKey ? `units:${prefsKey}` : undefined}>
             <thead>
               <tr>
                 {selectable && (
@@ -653,7 +658,15 @@ export function PropertyTable({
                       </td>
                     )}
                     <td className="unitcol">
-                      <div className="truncate unit-main">{p.unitLabel}</div>
+                      {markedIds?.has(p.id) ? (
+                        <div className="truncate unit-main" style={{ fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <span aria-label="New, not opened yet" title="Newly assigned to you — not opened yet"
+                            style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--error)', flexShrink: 0 }} />
+                          <span className="truncate">{p.unitLabel}</span>
+                        </div>
+                      ) : (
+                        <div className="truncate unit-main">{p.unitLabel}</div>
+                      )}
                       <div className="truncate unit-sub">{[p.community, p.cluster].filter(Boolean).join(' · ')}</div>
                     </td>
                     {visibleCols.map(k => {

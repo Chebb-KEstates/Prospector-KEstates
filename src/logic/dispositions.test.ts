@@ -26,6 +26,28 @@ function prop(state = PropertyState.assigned): Property {
 }
 
 describe('disposition state machine', () => {
+  it('a call on a POOL unit nobody holds records the outcome but keeps it in the pool', () => {
+    // The DE Sidra 2-V-130 bug: "interested" on an unheld pool unit moved it to the
+    // portfolio with no holder, so a request for it could never be approved.
+    for (const outcome of [CallOutcome.interestedSell, CallOutcome.interestedRent, CallOutcome.callbackLater,
+      CallOutcome.textRequested, CallOutcome.noAnswer]) {
+      const p = prop(PropertyState.pool);
+      p.assignedTo = undefined; p.assignedAt = undefined;
+      applyOutcome(p, outcome, NOW);
+      expect(p.state).toBe(PropertyState.pool);
+      expect(p.lastOutcome).toBe(outcome);
+      expect(p.portfolioSince).toBeUndefined();
+      expect(p.assignmentExpiresAt).toBeUndefined();
+    }
+    // Outcomes that need no holder still apply.
+    const nope = prop(PropertyState.pool); nope.assignedTo = undefined;
+    applyOutcome(nope, CallOutcome.notInterested, NOW);
+    expect(nope.state).toBe(PropertyState.cooling);
+    const dnc = prop(PropertyState.pool); dnc.assignedTo = undefined;
+    applyOutcome(dnc, CallOutcome.dnc, NOW);
+    expect(dnc.state).toBe(PropertyState.dnc);
+  });
+
   it('interested moves the record into the portfolio and starts the renewal window', () => {
     const p = prop();
     applyOutcome(p, CallOutcome.interestedSell, NOW);

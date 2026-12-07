@@ -272,6 +272,40 @@ export async function undoDncLead(leadId: string, actorId: string): Promise<Lead
 }
 
 /**
+ * Repair for units marked held (assigned / portfolio) that nobody holds. Before
+ * applyOutcome kept unheld units in the pool, an "interested" call logged on a
+ * POOL unit under open view moved it to the portfolio with no holder: out of the
+ * pool, so a request for it could never be approved. Runs with the housekeeping
+ * sweep, so any such unit heals on the next start or within 15 minutes.
+ */
+export async function repairUnheldHolds(): Promise<number> {
+  return transaction(async (cx) => {
+    const [rows] = await cx.query<Row[]>(
+      `SELECT ${PROP_COLS} FROM properties
+       WHERE org_id = ? AND assigned_to IS NULL AND state IN ('assigned', 'portfolio')
+       FOR UPDATE`,
+      [kOrgId],
+    );
+    if (rows.length === 0) return 0;
+    const now = new Date().toISOString();
+    const props = rows.map(toProperty);
+    for (const p of props) {
+      p.state = PropertyState.pool;
+      p.portfolioSince = undefined;
+      p.assignmentExpiresAt = undefined;
+      p.updatedAt = now;
+    }
+    await saveProperties(props, cx);
+    await writeAudit({
+      actorId: null, action: 'reclaim',
+      detail: 'Back in the pool — a call had moved it out of the pool with nobody holding it',
+      propertyIds: props.map(p => p.id),
+    }, cx);
+    return props.length;
+  });
+}
+
+/**
  * Cooldown / assignment-expiry sweep.
  *
  * Runs on a timer and on demand. LEADS recycle per-lead (`sweepCooldowns`, the

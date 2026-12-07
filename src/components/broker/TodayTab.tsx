@@ -12,6 +12,7 @@ import { CallStop } from '../../state/callTypes';
 import { PropertyPopup } from '../manager/PropertyPopup';
 import { ApiError } from '../../data/apiClient';
 import { useMyLeads } from '../../data/hooks';
+import { useUnseenUnits } from '../../data/unseenUnits';
 import { LEADS_ENABLED, OPEN_VIEW } from '../../config';
 import { useStickyHeader, stickyHeaderStyle } from '../common/useStickyHeader';
 
@@ -90,6 +91,8 @@ export function TodayTab() {
   const [relMsg, setRelMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const clearChecked = useCallback(() => setChecked(new Set()), []);
   useEffect(() => { setChecked(new Set()); }, [quick]);
+  // Newly assigned units I haven't opened yet: a red dot until each is opened.
+  const unseen = useUnseenUnits(vault.revision);
 
   if (!user) return null;
 
@@ -97,7 +100,7 @@ export function TodayTab() {
     const ids = Array.from(checked);
     if (ids.length === 0 || relBusy) return;
     if (!window.confirm(`Send ${ids.length} unit${ids.length === 1 ? '' : 's'} back to the pool? ` +
-      'They will no longer be assigned to you. Each owner’s other units in the same area that you hold go back with them.')) return;
+      'They will no longer be assigned to you. Only the units you ticked go back.')) return;
     setRelBusy(true); setRelMsg(null);
     try {
       const n = await vault.release(ids);
@@ -182,14 +185,22 @@ export function TodayTab() {
           onCheckedChanged={everyone ? undefined : setChecked}
           onFiltersChange={clearChecked}
           onSelect={openDetail}
+          markedIds={unseen}
           {...quickToQuery(quick)}
           headerExtra={
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
               {QUICKS.map(q => (
                 <button key={q.key} className={`btn btn-sm ${quick === q.key ? 'btn-primary' : ''}`} onClick={() => setQuick(q.key)}>
                   {q.label}
                 </button>
               ))}
+              {unseen.size > 0 && (
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.78rem', fontWeight: 600, color: 'var(--error)' }}
+                  title="Newly assigned to you and not opened yet. Each dot clears when you open that unit.">
+                  <span style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--error)' }} />
+                  {unseen.size} new — not opened yet
+                </span>
+              )}
             </div>
           }
         />

@@ -1,6 +1,6 @@
-// Production pm2 config — low-memory. Build first:
-//   npm ci && npm run build                 (frontend → build/, reads REACT_APP_API_URL from .env)
-//   cd server && npm ci && npm run build    (backend  → server/dist/)
+// Production pm2 config — low-memory, one origin for app + API. Build first:
+//   REACT_APP_API_URL= npm run build        (frontend → build/; empty = call its own origin)
+//   cd server && npm run build              (backend  → server/dist/)
 //   cd server && npm run migrate
 // then: pm2 delete prospector-frontend prospector-backend
 //       pm2 start ecosystem.production.config.js && pm2 save
@@ -10,14 +10,12 @@
 module.exports = {
   apps: [
     {
-      // Static files only — pm2's built-in server, a few tens of MB.
+      // Serves build/ and proxies /api → backend, so the session cookie is
+      // first-party (Safari / every iPhone browser blocks it cross-site).
       name: "prospector-frontend",
-      script: "serve",
-      env: {
-        PM2_SERVE_PATH: __dirname + "/build",
-        PM2_SERVE_PORT: 3023,
-        PM2_SERVE_SPA: "true",
-      },
+      cwd: __dirname,
+      script: "serve-frontend.js",
+      env: { PORT: 3023, API_TARGET: "http://127.0.0.1:4023" },
       max_memory_restart: "200M",
     },
     {
@@ -26,9 +24,9 @@ module.exports = {
       script: "dist/server/src/server.js",
       // -r dotenv/config loads server/.env (cwd) before any app code, so the
       // env is there whichever env.ts version is deployed.
-      node_args: "-r dotenv/config --max-old-space-size=768",
       // NODE_ENV stays whatever server/.env says: flipping it to production also
       // turns on trustProxy, which changes req.ip for rate limits and IP locks.
+      node_args: "-r dotenv/config --max-old-space-size=768",
       max_memory_restart: "900M",
     },
   ],

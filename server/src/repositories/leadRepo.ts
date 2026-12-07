@@ -1,6 +1,7 @@
 import type { PoolConnection } from 'mysql2/promise';
 import { pool, Row, toDb, fromDb } from '../db/pool';
 import { Lead, PropertyState, CallOutcome, kOrgId } from '../../../src/types/models';
+import { searchClauses } from './searchTerms';
 
 /**
  * Leads (buyer enquiries).
@@ -224,12 +225,13 @@ function buildWhere(f: LeadFilter): { sql: string; params: unknown[] } {
   }
 
   if (f.search && f.search.trim().length > 0) {
-    const q = `%${f.search.trim().replace(/[\\%_]/g, m => '\\' + m)}%`;
+    // Every word must be found in some field; phones by digits (searchTerms.ts).
     const fields = ["IFNULL(project, '')", "IFNULL(source, '')"];
-    // A lead IS the person — hiding "owner data" means hiding name/email here.
-    if (!f.ownerHidden) fields.unshift('name', "IFNULL(email, '')");
-    where.push(`LOWER(CONCAT_WS(' ', ${fields.join(', ')})) LIKE LOWER(?)`);
-    params.push(q);
+    // A lead IS the person — hiding "owner data" means hiding name/email/phone here.
+    if (!f.ownerHidden) fields.unshift("IFNULL(name, '')", "IFNULL(email, '')");
+    const s = searchClauses(f.search, fields, f.ownerHidden ? [] : ["IFNULL(phone, '')"]);
+    where.push(...s.clauses);
+    params.push(...s.params);
   }
 
   return { sql: where.join(' AND '), params };

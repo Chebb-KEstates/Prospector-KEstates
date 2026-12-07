@@ -87,17 +87,16 @@ async function seed() {
 
 // ── Send to pool ─────────────────────────────────────────────────────────────
 
-test('send to pool: my unit goes back, with its owner\'s same-area units; my other units stay', async () => {
+test('send to pool: only the chosen unit goes back — the owner\'s other units stay mine', async () => {
   const { x1, x2, x3 } = await seed();
   const r = await call(brokerX, 'POST', '/api/properties/release', { propertyIds: [x1.id] });
   assert.equal(r.status, 200);
-  assert.equal(r.json.released, 2, 'x1 + its owner-linked x2');
-  for (const id of [x1.id, x2.id]) {
-    const p = (await findPropertyById(id))!;
-    assert.equal(p.state, PropertyState.pool);
-    assert.equal(p.assignedTo, undefined);
-    assert.equal(p.assignmentExpiresAt, undefined);
-  }
+  assert.equal(r.json.released, 1, 'only x1');
+  const p = (await findPropertyById(x1.id))!;
+  assert.equal(p.state, PropertyState.pool);
+  assert.equal(p.assignedTo, undefined);
+  assert.equal(p.assignmentExpiresAt, undefined);
+  assert.equal((await findPropertyById(x2.id))!.assignedTo, brokerX, 'same owner, same area — stays with me');
   assert.equal((await findPropertyById(x3.id))!.assignedTo, brokerX, 'an unrelated unit of mine is untouched');
 
   const [audit] = await pool.query<any[]>(
@@ -124,7 +123,7 @@ test('send to pool: a do-not-call unit stays put; bulk returns the rest', async 
   const { x1, x3, xd } = await seed();
   const r = await call(brokerX, 'POST', '/api/properties/release', { propertyIds: [x1.id, x3.id, xd.id] });
   assert.equal(r.status, 200);
-  assert.equal(r.json.released, 3, 'x1 + x2 (linked) + x3');
+  assert.equal(r.json.released, 2, 'x1 + x3, nothing else');
   const d = (await findPropertyById(xd.id))!;
   assert.equal(d.state, PropertyState.dnc);
   assert.equal(d.assignedTo, brokerX);

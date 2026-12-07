@@ -1,6 +1,6 @@
 {
   "name": "prospector-react",
-  "version": "4.7.0",
+  "version": "4.8.0",
   "private": true,
   "dependencies": {
     "@testing-library/dom": "^10.4.1",
@@ -38,9 +38,9 @@
       "not op_mini all"
     ],
     "development": [
-      "last 1 chrome version",
-      "last 1 firefox version",
-      "last 1 safari version"
+      ">0.2%",
+      "not dead",
+      "not op_mini all"
     ]
   },
   "devDependencies": {

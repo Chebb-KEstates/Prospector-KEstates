@@ -43,11 +43,17 @@ export function BrokerShell() {
   const notes = useNotifications();
   const [showNotes, setShowNotes] = React.useState(false);
   const [unitId, setUnitId] = React.useState<string | null>(null);
+  // Closing the panel marks read only notices with no unit; a unit notice is
+  // read once its "Open unit" is tapped.
   const closeNotes = React.useCallback(() => {
     setShowNotes(false);
-    if (notes.unread > 0) void notes.markAllRead();
+    const plain = notes.rows.filter(n => !n.readAt && !n.propertyId).map(n => n.id);
+    if (plain.length > 0) void notes.markRead(plain);
   }, [notes]);
-  const openUnit = async (id: string) => {
+  const openUnit = async (n: { id: string; propertyId?: string }) => {
+    if (!n.propertyId) return;
+    const id = n.propertyId;
+    void notes.markRead([n.id]);
     closeNotes();
     try { await recordView(id, `Viewed owner detail ${id}`); } catch { /* the popup still opens */ }
     setUnitId(id);
@@ -117,7 +123,7 @@ export function BrokerShell() {
       </div>
 
       {showNotes && (
-        <NotificationsPanel rows={notes.rows} onClose={closeNotes} onOpenUnit={id => void openUnit(id)}
+        <NotificationsPanel rows={notes.rows} onClose={closeNotes} onOpenUnit={n => void openUnit(n)}
           onDismiss={id => void notes.dismiss(id)} />
       )}
       {unitId && (

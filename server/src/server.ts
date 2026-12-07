@@ -3,7 +3,7 @@ import { env } from './config/env';
 import { pool, closePool } from './db/pool';
 import { sweepExpiredSessions } from './auth/sessions';
 import { sweepExpiredImports } from './repositories/importRepo';
-import { sweepLapsed } from './services/callService';
+import { sweepLapsed, repairUnheldHolds } from './services/callService';
 import { sweepStaleStages } from './services/stageFollowUpService';
 
 /**
@@ -47,9 +47,10 @@ async function main() {
       // After the timer sweep, not alongside it: both reclaim held units, and
       // running them one after the other keeps their row locks from contending.
       const stages = await sweepStaleStages();
-      if (sessions || imports || lapsed.properties || lapsed.leads || stages.reclaimed || stages.warned) {
+      const unheld = await repairUnheldHolds();
+      if (sessions || imports || lapsed.properties || lapsed.leads || stages.reclaimed || stages.warned || unheld) {
         app.log.info(
-          { sessions, imports, ...lapsed, stageReclaimed: stages.reclaimed, stageWarned: stages.warned },
+          { sessions, imports, ...lapsed, stageReclaimed: stages.reclaimed, stageWarned: stages.warned, unheldRepaired: unheld },
           'housekeeping sweep',
         );
       }

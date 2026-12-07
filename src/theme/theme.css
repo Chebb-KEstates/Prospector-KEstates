@@ -369,7 +369,7 @@ input, textarea, select {
   max-width: 90vw;
   max-height: 85vh;
   overflow-y: auto;
-  min-width: 320px;
+  min-width: min(320px, 90vw);
 }
 
 /* ── Dashboard hero slab ─────────────────────────────────────────────────
@@ -447,3 +447,10 @@ input, textarea, select {
 @media (max-width: 1080px) {
   .cf-side { display: none !important; }
 }
+
+/* ── Resizable columns (components/common/columnResize.ts) ─────────────────
+   A header's right edge is the handle: it lights up under the pointer, and the
+   whole page shows the resize cursor while dragging. */
+.data-table thead th, .vault-table thead th { position: relative; }
+th.col-resize-edge { cursor: col-resize !important; box-shadow: inset -2px 0 0 var(--primary); }
+body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-select: none !important; }

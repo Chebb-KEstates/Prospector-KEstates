@@ -71,7 +71,10 @@ export interface RequestOptions {
 }
 
 function buildUrl(path: string, query?: Record<string, unknown>): string {
-  const url = new URL(path.startsWith('http') ? path : `${BASE}${path}`);
+  // An empty REACT_APP_API_URL means "same origin": the page's own server
+  // proxies /api to the backend (serve-frontend.js), so the session cookie is
+  // first-party — Safari and every iPhone browser block it cross-site.
+  const url = new URL(path.startsWith('http') ? path : `${BASE}${path}`, window.location.origin);
   if (query) {
     for (const [k, v] of Object.entries(query)) {
       // Skip empties so `?community=` doesn't become a filter for "".

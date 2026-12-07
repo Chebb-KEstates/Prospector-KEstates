@@ -42,6 +42,16 @@ export function useNotifications() {
     } catch { /* still unread — shown again next time */ }
   }, []);
 
+  /** Mark just these notices read (e.g. the one whose "Open unit" was tapped). */
+  const markRead = useCallback(async (ids: string[]) => {
+    const unreadIds = rows.filter(n => !n.readAt && ids.includes(n.id)).map(n => n.id);
+    if (unreadIds.length === 0) return;
+    const at = new Date().toISOString();
+    setRows(prev => prev.map(n => (unreadIds.includes(n.id) ? { ...n, readAt: at } : n)));
+    setUnread(u => Math.max(0, u - unreadIds.length));
+    try { await api.notifications.markRead(unreadIds); } catch { void refresh(); }
+  }, [rows, refresh]);
+
   /** Dismiss one notice for good — gone at once; restored if the server says no. */
   const dismiss = useCallback(async (id: string) => {
     const gone = rows.find(n => n.id === id);
@@ -54,18 +64,19 @@ export function useNotifications() {
     }
   }, [rows, refresh]);
 
-  return { rows, unread, refresh, markAllRead, dismiss };
+  return { rows, unread, refresh, markAllRead, markRead, dismiss };
 }
 
 /**
- * The notifications list, as a panel over the page. Unread notices are marked
- * read when the panel is closed (so the "new" highlight is visible while it's
- * open). A notice about a unit has "Open unit", which opens its record.
+ * The notifications list, as a panel over the page. A notice about a unit has
+ * "Open unit", which opens its record — and only that marks it read, so a unit
+ * you haven't looked at stays highlighted. Notices without a unit are marked
+ * read when the panel is closed.
  */
 export function NotificationsPanel({ rows, onClose, onOpenUnit, onDismiss }: {
   rows: api.AppNotification[];
   onClose: () => void;
-  onOpenUnit: (propertyId: string) => void;
+  onOpenUnit: (n: api.AppNotification) => void;
   /** The × on a notice: dismiss it for good. */
   onDismiss: (id: string) => void;
 }) {
@@ -102,7 +113,7 @@ export function NotificationsPanel({ rows, onClose, onOpenUnit, onDismiss }: {
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 6 }}>
                     <span style={{ fontSize: '0.72rem', color: 'var(--text-tertiary)' }} title={fmtDateTime(n.createdAt)}>{timeAgo(n.createdAt)}</span>
                     {n.propertyId && (
-                      <button className="btn btn-sm" onClick={() => onOpenUnit(n.propertyId!)}>
+                      <button className="btn btn-sm" onClick={() => onOpenUnit(n)}>
                         Open unit <Icon name="arrowRight" size={13} />
                       </button>
                     )}

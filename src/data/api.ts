@@ -282,9 +282,12 @@ export const properties = {
   reclaim: (propertyIds: string[]) =>
     post<{ reclaimed: number }>('/api/properties/reclaim', { propertyIds }),
 
-  /** "Send to pool": hand back units assigned to ME (owner-linked ones go too). */
+  /** "Send to pool": hand back units assigned to ME — only the ones given. */
   release: (propertyIds: string[]) =>
     post<{ released: number }>('/api/properties/release', { propertyIds }),
+
+  /** Units newly assigned to me that I haven't opened yet (the red dots). */
+  unseen: () => get<{ ids: string[] }>('/api/properties/unseen'),
 
   async undoDnc(id: string): Promise<Property> {
     return Property.fromJson(await post(`/api/properties/${id}/undo-dnc`));

@@ -235,24 +235,27 @@ async function notifyAssigned(
 }
 
 /**
- * Reclaim to the pool. Like assignment, this acts on the WHOLE owner-in-area
- * group: reclaiming one unit reclaims every same-area unit of that owner held by
- * the broker, so the group stays together (do-not-call units are left terminal).
+ * A manager's "Reclaim to pool": exactly the units chosen, each on its own. The
+ * owner's other units stay where they are; managing each unit independently is
+ * the point (do-not-call units are left terminal).
  */
 export async function reclaimProperties(propertyIds: string[], actorId: string): Promise<number> {
   if (propertyIds.length === 0) return 0;
-  return transaction(cx => reclaimPropertiesTx(cx, propertyIds, actorId, 'Reclaimed owner group to the pool'));
+  return transaction(cx => reclaimPropertiesTx(cx, propertyIds, actorId, 'Reclaimed to the pool', undefined, false));
 }
 
 /**
- * The body of `reclaimProperties`, inside a caller's transaction — so the
- * stage-inactivity sweep reclaims with exactly the same owner-group rules.
+ * Return units to the pool, inside a caller's transaction. `withOwnerGroup`
+ * (the default) also returns the owner's other same-area held units: the
+ * stage-inactivity sweep keeps an owner's group together. A manager's reclaim
+ * and a broker's "Send to pool" act on the chosen units only.
  * `actorId` null = the system (the journal reads "System").
  */
 export async function reclaimPropertiesTx(
   cx: PoolConnection, propertyIds: string[], actorId: string | null, detail: string,
   /** Only units held by this user are released (a broker's own "Send to pool"). */
   onlyHolder?: string,
+  withOwnerGroup = true,
 ): Promise<number> {
   {
     const [rows] = await cx.query<Row[]>(
@@ -263,19 +266,22 @@ export async function reclaimPropertiesTx(
     const chosen = rows.map(toProperty);
     if (chosen.length === 0) return 0;
 
-    // Expand to the whole same-area owner group (held units only).
-    const ownerCommunity = new Set(chosen.map(p => `${ownerKeyOf(p)}|${p.community}`));
-    const ownerKeys = Array.from(new Set(chosen.map(p => ownerKeyOf(p))));
-    const chosenIds = new Set(chosen.map(p => p.id));
-    const [groupRows] = await cx.query<Row[]>(
-      `SELECT ${ASSIGNABLE_COLS} FROM properties
-       WHERE org_id = ? AND state IN ('assigned', 'portfolio', 'cooling')
-         AND owner_key IN (${ownerKeys.map(() => '?').join(', ')})
-       FOR UPDATE`,
-      [kOrgId, ...ownerKeys],
-    );
-    const linked = groupRows.map(toProperty)
-      .filter(p => !chosenIds.has(p.id) && ownerCommunity.has(`${ownerKeyOf(p)}|${p.community}`));
+    // Expand to the whole same-area owner group (held units only) — sweep only.
+    let linked: typeof chosen = [];
+    if (withOwnerGroup) {
+      const ownerCommunity = new Set(chosen.map(p => `${ownerKeyOf(p)}|${p.community}`));
+      const ownerKeys = Array.from(new Set(chosen.map(p => ownerKeyOf(p))));
+      const chosenIds = new Set(chosen.map(p => p.id));
+      const [groupRows] = await cx.query<Row[]>(
+        `SELECT ${ASSIGNABLE_COLS} FROM properties
+         WHERE org_id = ? AND state IN ('assigned', 'portfolio', 'cooling')
+           AND owner_key IN (${ownerKeys.map(() => '?').join(', ')})
+         FOR UPDATE`,
+        [kOrgId, ...ownerKeys],
+      );
+      linked = groupRows.map(toProperty)
+        .filter(p => !chosenIds.has(p.id) && ownerCommunity.has(`${ownerKeyOf(p)}|${p.community}`));
+    }
 
     const now = new Date().toISOString();
     const changed: typeof chosen = [];
@@ -308,9 +314,8 @@ export async function reclaimPropertiesTx(
 
 /**
  * "Send to pool" — a broker hands units they hold back to the pool. Every chosen
- * unit must be held by them (checked under the lock); like a manager's reclaim,
- * the owner's other units in the same area that they hold go back with it, so an
- * owner is never left half-held. Do-not-call units stay where they are.
+ * unit must be held by them (checked under the lock). Only the chosen units go:
+ * the owner's other units stay with the broker. Do-not-call units stay put.
  */
 export async function releaseProperties(propertyIds: string[], me: AppUser): Promise<number> {
   if (propertyIds.length === 0) return 0;
@@ -329,7 +334,7 @@ export async function releaseProperties(propertyIds: string[], me: AppUser): Pro
         ? 'This unit is not assigned to you, so you can’t send it to the pool.'
         : `${notMine.length} of those units are not assigned to you — nothing was sent to the pool.`);
     }
-    return reclaimPropertiesTx(cx, propertyIds, me.id, `Sent back to the pool by ${me.name}`, me.id);
+    return reclaimPropertiesTx(cx, propertyIds, me.id, `Sent back to the pool by ${me.name}`, me.id, false);
   });
 }
 

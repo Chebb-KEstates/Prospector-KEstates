@@ -7,6 +7,7 @@ import {
 import type { PhoneEntry } from '../../../src/types/models';
 import { ownerKeyOf } from '../../../src/logic/ownerGrouping';
 import { holdTimerOn } from '../../../src/logic/dispositions';
+import { searchClauses } from './searchTerms';
 
 /**
  * Properties (owner records).
@@ -328,6 +329,31 @@ export async function findByDatasetId(datasetId: string): Promise<Property[]> {
   return rows.map(toProperty);
 }
 
+/** How far back an unopened assignment still shows its red dot. */
+export const UNSEEN_WINDOW_DAYS = 14;
+
+/**
+ * Units held by this user, assigned in the last UNSEEN_WINDOW_DAYS, that they
+ * have not opened since — no `view` audit by them after `assigned_at`. Opening
+ * the record is the audited view, so the dot clears with no extra bookkeeping.
+ * The window keeps long-held legacy units from all lighting up at once.
+ */
+export async function findUnseenAssigned(userId: string): Promise<string[]> {
+  const [rows] = await pool.query<Row[]>(
+    `SELECT p.id FROM properties p
+      WHERE p.org_id = ? AND p.assigned_to = ? AND p.state IN ('assigned', 'portfolio')
+        AND p.assigned_at IS NOT NULL
+        AND p.assigned_at >= UTC_TIMESTAMP(3) - INTERVAL ${UNSEEN_WINDOW_DAYS} DAY
+        AND NOT EXISTS (
+          SELECT 1 FROM audit_properties ap JOIN audit a ON a.id = ap.audit_id
+           WHERE ap.property_id = p.id AND a.actor_id = ? AND a.action = 'view'
+             AND a.at >= p.assigned_at)
+      LIMIT 2000`,
+    [kOrgId, userId, userId],
+  );
+  return rows.map(r => r.id as string);
+}
+
 /** Assigned + portfolio units for a broker — mirrors VaultContext.assignedTo. */
 export async function findAssignedTo(brokerId: string): Promise<Property[]> {
   const [rows] = await pool.query<Row[]>(
@@ -645,17 +671,22 @@ function buildWhere(f: PropertyFilter): { sql: string; params: unknown[] } {
   if (f.stage) { where.push('stage = ?'); params.push(f.stage); }
 
   if (f.search && f.search.trim().length > 0) {
-    // Substring match over the same haystack the client concatenated. LIKE
-    // '%q%' cannot use an index, but it is what preserves the existing
-    // behaviour exactly; the indexed filters above narrow the scan first.
-    const q = `%${f.search.trim().replace(/[\\%_]/g, m => '\\' + m)}%`;
+    // Every word must be found in some field (searchTerms.ts). LIKE '%w%' can't
+    // use an index; the indexed filters above narrow the scan first.
     const fields = [
       'community', "IFNULL(cluster, '')", "IFNULL(building, '')",
       "IFNULL(unit_number, '')", "IFNULL(plot_number, '')",
     ];
-    if (!f.ownerHidden) fields.push('owner_name');
-    where.push(`LOWER(CONCAT_WS(' ', ${fields.join(', ')})) LIKE LOWER(?)`);
-    params.push(q);
+    // Co-owner NAMES only — the whole JSON would also hold their phone digits.
+    if (!f.ownerHidden) fields.push("IFNULL(owner_name, '')", "IFNULL(CAST(JSON_EXTRACT(owners, '$[*].name') AS CHAR), '')");
+    // Phones only when owner data is visible — otherwise a number could be
+    // used to find out which unit someone owns.
+    const phones = f.ownerHidden ? [] : [
+      "IFNULL(owner_phone, '')", "IFNULL(CAST(owner_phones AS CHAR), '')", "IFNULL(CAST(owners AS CHAR), '')",
+    ];
+    const s = searchClauses(f.search, fields, phones);
+    where.push(...s.clauses);
+    params.push(...s.params);
   }
 
   return { sql: where.join(' AND '), params };

@@ -7,6 +7,7 @@ import {
 } from '../types/models';
 import { AppUser, UserRole, Permission } from '../types/user';
 import * as api from '../data/api';
+import { markUnitSeen } from '../data/unseenUnits';
 import { useAuth } from './AuthContext';
 
 /**
@@ -403,7 +404,11 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
     [],
   );
   const recordView = useCallback(
-    (propertyId: string, what: string) => api.properties.recordView(propertyId, what),
+    async (propertyId: string, what: string) => {
+      const r = await api.properties.recordView(propertyId, what);
+      markUnitSeen(propertyId); // opened → its "new" red dot goes
+      return r;
+    },
     [],
   );
 
