@@ -1,4 +1,4 @@
-import { get, post, patch, del, download, upload, tzOffsetMinutes, setCsrfToken } from './apiClient';
+import { get, post, patch, del, download, upload, tzOffsetMinutes, setCsrfToken, setSessionToken } from './apiClient';
 import {
   Property, Lead, CallLog, BatchRequest, DataSet, VaultSettings,
   PropertyState, PropertyStage, CallOutcome, DataSetType, DataModule, RequestStatus,
@@ -44,6 +44,8 @@ export interface SessionResponse {
   user: UserPayload | null;
   mustChangePassword: boolean;
   csrfToken: string | null;
+  /** Sent back as `Authorization: Bearer` — for phones that drop the cookie. */
+  sessionToken?: string;
 }
 
 function toUser(j: UserPayload): AppUser {
@@ -58,19 +60,24 @@ export const auth = {
   async session(): Promise<{ user: AppUser | null; mustChangePassword: boolean }> {
     const r = await get<SessionResponse>('/api/auth/session');
     setCsrfToken(r.csrfToken);
+    if (!r.user) setSessionToken(null);
     return { user: r.user ? toUser(r.user) : null, mustChangePassword: r.mustChangePassword };
   },
 
   async login(email: string, password: string): Promise<{ user: AppUser; mustChangePassword: boolean }> {
     const r = await post<SessionResponse>('/api/auth/login', { email, password });
     setCsrfToken(r.csrfToken);
+    setSessionToken(r.sessionToken);
     return { user: toUser(r.user!), mustChangePassword: r.mustChangePassword };
   },
 
   async logout(): Promise<{ ok: true }> {
-    const r = await post<{ ok: true }>('/api/auth/logout');
-    setCsrfToken(null);
-    return r;
+    try {
+      return await post<{ ok: true }>('/api/auth/logout');
+    } finally {
+      setCsrfToken(null);
+      setSessionToken(null);
+    }
   },
 
   /** Local-testing switch-user config: whether it's on, and which users to offer. */
@@ -82,14 +89,16 @@ export const auth = {
   async devLogin(userId: string): Promise<{ user: AppUser; mustChangePassword: boolean }> {
     const r = await post<SessionResponse>('/api/auth/dev-login', { userId });
     setCsrfToken(r.csrfToken);
+    setSessionToken(r.sessionToken);
     return { user: toUser(r.user!), mustChangePassword: r.mustChangePassword };
   },
 
   async changePassword(currentPassword: string, newPassword: string): Promise<{ ok: true }> {
-    const r = await post<{ ok: true; csrfToken: string }>(
+    const r = await post<{ ok: true; csrfToken: string; sessionToken?: string }>(
       '/api/auth/change-password', { currentPassword, newPassword },
     );
     setCsrfToken(r.csrfToken);
+    setSessionToken(r.sessionToken);
     return r;
   },
 };

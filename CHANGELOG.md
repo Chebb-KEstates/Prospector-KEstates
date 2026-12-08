@@ -18,6 +18,28 @@ for what each part means for Prospector.
 
 ---
 
+## [4.8.1] — 2026-12-07
+
+### Fixed
+- **Phones: signing in no longer bounces back to the login screen.** On iPhone
+  (Safari, and Chrome on iPhone) and some Android phones the browser refused the
+  session cookie: login worked, the dashboard showed for a second, and the first
+  data request came back "signed out". The app now keeps the session token it
+  gets at login and sends it with every request (`Authorization: Bearer`), so it
+  works whatever the browser's cookie policy. The cookie still works where allowed.
+- **Office-locked users outside the office** are now refused at the login screen
+  with the reason ("can only be used on the office network…"), instead of
+  getting in and being thrown out a second later with no explanation.
+- **Behind the one-address frontend server, the backend saw every user as
+  127.0.0.1.** It now trusts a proxy on the same machine, so the office lock and
+  the rate limits see the real address.
+- When the app signs you out, the login screen now says why.
+
+### Security
+- The session token is now also held in the browser's localStorage (needed for
+  the phones above). Signing out clears it and ends the session on the server.
+  CSRF checks are unchanged.
+
 ## [4.8.0] — 2026-12-07
 
 ### Added

@@ -3,8 +3,10 @@
  *
  * Everything the app knows now comes through here. Three things matter:
  *
- *  1. `credentials: 'include'` — the session is an httpOnly cookie the JS
- *     cannot read. There is no token in localStorage to steal.
+ *  1. `credentials: 'include'` — the session is an httpOnly cookie. Phones
+ *     (Safari, every iPhone browser) may refuse that cookie, so the token from
+ *     login is also kept here and sent as `Authorization: Bearer` — see
+ *     `setSessionToken`.
  *
  *  2. The CSRF token is kept in memory (set from the login/session response)
  *     and echoed in a header on every mutation. The server rejects a mismatch.
@@ -51,8 +53,31 @@ export class ApiError extends Error {
 let csrfToken: string | null = null;
 export function setCsrfToken(token: string | null): void { csrfToken = token; }
 
+/**
+ * The session token, sent as `Authorization: Bearer` on every request.
+ *
+ * Without it, a phone that refuses the session cookie signs in, shows the app
+ * for a moment, and is bounced back to login by the first data request (401).
+ * Kept in localStorage so it survives a reload, like the cookie would.
+ */
+const TOKEN_KEY = 'prospector.session.v1';
+let sessionToken: string | null = (() => {
+  try { return localStorage.getItem(TOKEN_KEY); } catch { return null; }
+})();
+export function setSessionToken(token: string | null | undefined): void {
+  sessionToken = token || null;
+  try {
+    if (sessionToken) localStorage.setItem(TOKEN_KEY, sessionToken);
+    else localStorage.removeItem(TOKEN_KEY);
+  } catch { /* storage blocked: the cookie still works where allowed */ }
+}
+const authHeader = (h: Record<string, string>) => {
+  if (sessionToken) h['authorization'] = `Bearer ${sessionToken}`;
+  return h;
+};
+
 /** Listeners for "you've been signed out" — AuthContext subscribes. */
-type AuthLostHandler = () => void;
+type AuthLostHandler = (reason?: string) => void;
 const authLostHandlers = new Set<AuthLostHandler>();
 export function onAuthLost(handler: AuthLostHandler): () => void {
   authLostHandlers.add(handler);
@@ -103,7 +128,7 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
   const url = buildUrl(path, options.query);
   const isSafe = SAFE_METHODS.has(method);
 
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = authHeader({});
   if (options.body !== undefined) headers['content-type'] = 'application/json';
   if (!isSafe) {
     if (csrfToken) headers[CSRF_HEADER] = csrfToken;
@@ -153,7 +178,7 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
     // A 401 anywhere means the session died (expired, or the account was
     // deactivated mid-session — which the server can now actually enforce).
     if (error.status === 401 && !options.quiet) {
-      authLostHandlers.forEach(h => h());
+      authLostHandlers.forEach(h => h(error.message));
     }
     throw error;
   }
@@ -192,9 +217,9 @@ export const del = <T>(path: string) =>
 
 /** Fetch a binary response (e.g. an .xlsx export) as a Blob, cookies included. */
 export async function download(path: string, query?: Record<string, unknown>): Promise<Blob> {
-  const res = await fetch(buildUrl(path, query), { method: 'GET', credentials: 'include' });
+  const res = await fetch(buildUrl(path, query), { method: 'GET', credentials: 'include', headers: authHeader({}) });
   if (res.status === 401) {
-    authLostHandlers.forEach(h => h());
+    authLostHandlers.forEach(h => h('Your session has expired.'));
     throw new ApiError(401, 'unauthorized', 'Your session has expired.');
   }
   if (!res.ok) throw await toApiError(res);
@@ -211,7 +236,7 @@ export async function upload<T>(path: string, file: File, fields: Record<string,
   for (const [k, v] of Object.entries(fields)) form.append(k, v);
   form.append('file', file);
 
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = authHeader({});
   if (csrfToken) headers[CSRF_HEADER] = csrfToken;
 
   const res = await fetch(buildUrl(path), {
@@ -223,7 +248,7 @@ export async function upload<T>(path: string, file: File, fields: Record<string,
 
   if (!res.ok) {
     const error = await toApiError(res);
-    if (error.status === 401) authLostHandlers.forEach(h => h());
+    if (error.status === 401) authLostHandlers.forEach(h => h(error.message));
     throw error;
   }
   return res.json() as Promise<T>;

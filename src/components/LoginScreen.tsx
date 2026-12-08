@@ -14,10 +14,10 @@ type DevUser = { id: string; name: string; email: string; role: string };
  * be tested as any user without typing passwords.
  */
 export function LoginScreen() {
-  const { signIn, devSignIn } = useAuth();
+  const { signIn, devSignIn, signedOutReason } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(signedOutReason);
   const [busy, setBusy] = useState(false);
 
   // Dev-only "switch user": populated from the server (empty on the live site).

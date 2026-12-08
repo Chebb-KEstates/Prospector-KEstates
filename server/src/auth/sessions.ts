@@ -22,6 +22,26 @@ export const SESSION_COOKIE = 'prospector_session';
 export const CSRF_COOKIE = 'prospector_csrf';
 export const CSRF_HEADER = 'x-csrf-token';
 
+/**
+ * The session token, from the cookie or an `Authorization: Bearer` header.
+ *
+ * The header exists because phones drop the cookie: Safari (and every iPhone
+ * browser, which are all Safari underneath) refuses cookies it considers
+ * cross-site, and some Android setups do too. Login then "works" for a second
+ * and the very next request comes back 401. The app keeps the token it got at
+ * login and sends it as a header, which no cookie policy can block.
+ */
+export function sessionTokenOf(req: { cookies?: Record<string, string | undefined>; headers: Record<string, unknown> }): string | undefined {
+  const fromCookie = req.cookies?.[SESSION_COOKIE];
+  if (fromCookie) return fromCookie;
+  const h = req.headers['authorization'];
+  if (typeof h === 'string' && h.startsWith('Bearer ')) {
+    const t = h.slice(7).trim();
+    if (t && t.length <= 200) return t;
+  }
+  return undefined;
+}
+
 export interface SessionRecord {
   userId: string;
   csrfToken: string;

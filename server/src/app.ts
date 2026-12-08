@@ -7,7 +7,7 @@ import multipart from '@fastify/multipart';
 import { env } from './config/env';
 import { ApiError } from './http/errors';
 import authPlugin from './plugins/auth';
-import { SESSION_COOKIE } from './auth/sessions';
+import { sessionTokenOf } from './auth/sessions';
 
 import authRoutes from './routes/auth';
 import userRoutes from './routes/users';
@@ -43,8 +43,12 @@ export async function buildApp(): Promise<FastifyInstance> {
           level: 'info',
           transport: { target: 'pino-pretty', options: { colorize: true, ignore: 'pid,hostname' } },
         },
-    // Trust the proxy in production so req.ip is the real client for rate limits.
-    trustProxy: env.isProd,
+    // req.ip must be the real client (rate limits, the office-network lock). In
+    // production trust the proxy chain; otherwise trust only a proxy on this
+    // machine — serve-frontend.js / nginx forwarding to us over loopback. Without
+    // this every request looked like it came from 127.0.0.1, so an office-locked
+    // user was refused right after signing in.
+    trustProxy: env.isProd ? true : ['127.0.0.1', '::1', '::ffff:127.0.0.1'],
     bodyLimit: 2 * 1024 * 1024,
   });
 
@@ -59,7 +63,7 @@ export async function buildApp(): Promise<FastifyInstance> {
     origin: env.corsOrigin.split(',').map(s => s.trim()).filter(Boolean),
     credentials: true,
     methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['content-type', 'x-csrf-token'],
+    allowedHeaders: ['content-type', 'x-csrf-token', 'authorization'],
   });
 
   await app.register(cookie);
@@ -79,7 +83,7 @@ export async function buildApp(): Promise<FastifyInstance> {
     // parsed by @fastify/cookie (registered above), so it identifies the signed-in
     // session this early; unauthenticated requests (login) still fall back to IP.
     keyGenerator: (req) =>
-      req.currentUser?.id ?? (req.cookies?.[SESSION_COOKIE] as string | undefined) ?? req.ip,
+      req.currentUser?.id ?? sessionTokenOf(req) ?? req.ip,
     errorResponseBuilder: () => ({
       error: { code: 'too_many_requests', message: 'Too many requests. Slow down and try again.' },
     }),

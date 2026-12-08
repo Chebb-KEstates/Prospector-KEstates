@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useState, useCallback, useEffect } from 'react';
 import { AppUser } from '../types/user';
 import { auth } from '../data/api';
-import { ApiError, onAuthLost, setCsrfToken } from '../data/apiClient';
+import { ApiError, onAuthLost, setCsrfToken, setSessionToken } from '../data/apiClient';
 
 /**
  * Authentication.
@@ -34,6 +34,8 @@ interface AuthContextValue {
   changePassword: (currentPassword: string, newPassword: string) => Promise<string | null>;
   /** Re-read the session — call after changing your own profile. */
   refresh: () => Promise<void>;
+  /** Why the app last signed this device out (shown on the login screen). */
+  signedOutReason: string | null;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -42,6 +44,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<AppUser | null>(null);
   const [mustChangePassword, setMustChange] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [signedOutReason, setSignedOutReason] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -65,15 +68,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // Any 401 from anywhere means the session is gone (expired, or the account
   // was deactivated mid-session). Drop to the login screen rather than leaving
   // a half-dead UI that errors on every action.
-  useEffect(() => onAuthLost(() => {
+  useEffect(() => onAuthLost(reason => {
     setUser(null);
     setMustChange(false);
     setCsrfToken(null);
+    setSessionToken(null);
+    setSignedOutReason(reason || 'You have been signed out. Please sign in again.');
   }), []);
 
   const signIn = useCallback(async (email: string, password: string): Promise<string | null> => {
     try {
       const r = await auth.login(email, password);
+      setSignedOutReason(null);
       setUser(r.user);
       setMustChange(r.mustChangePassword);
       return null;
@@ -88,6 +94,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const devSignIn = useCallback(async (userId: string): Promise<string | null> => {
     try {
       const r = await auth.devLogin(userId);
+      setSignedOutReason(null);
       setUser(r.user);
       setMustChange(r.mustChangePassword);
       return null;
@@ -125,6 +132,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   return (
     <AuthContext.Provider value={{
       user, loading, mustChangePassword, signIn, devSignIn, signOut, changePassword, refresh,
+      signedOutReason,
     }}>
       {children}
     </AuthContext.Provider>

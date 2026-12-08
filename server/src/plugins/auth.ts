@@ -1,7 +1,7 @@
 import fp from 'fastify-plugin';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { AppUser, Permission } from '../../../src/types/user';
-import { readSession, SESSION_COOKIE, CSRF_HEADER } from '../auth/sessions';
+import { readSession, sessionTokenOf, CSRF_HEADER } from '../auth/sessions';
 import { findUserById } from '../repositories/userRepo';
 import { getIpLock } from '../auth/ipLock';
 import { ipAllowed } from '../auth/ipMatch';
@@ -46,7 +46,7 @@ async function authPlugin(app: FastifyInstance) {
    * session is read from the database exactly once per request.
    */
   app.addHook('onRequest', async (req) => {
-    const token = req.cookies?.[SESSION_COOKIE];
+    const token = sessionTokenOf(req);
     if (token) {
       const session = await readSession(token);
       if (session) {

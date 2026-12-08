@@ -12,6 +12,8 @@ import { writeAudit } from '../repositories/auditRepo';
 import { env } from '../config/env';
 import { unauthorized, badRequest, forbidden, notFound } from '../http/errors';
 import { publicUser } from '../http/serializers';
+import { getIpLock } from '../auth/ipLock';
+import { ipAllowed } from '../auth/ipMatch';
 
 /**
  * Authentication.
@@ -62,6 +64,16 @@ export default async function authRoutes(app: FastifyInstance) {
     if (!found.user.active) {
       throw forbidden('This account has been disabled. Contact your manager.');
     }
+    // The office-network lock is enforced on every request (plugins/auth.ts).
+    // Check it here too: otherwise a locked user signs in from outside the
+    // office, sees the app for a second, and is thrown back to the login screen
+    // by the first data request — with no idea why.
+    if (found.user.ipLocked) {
+      const lock = await getIpLock();
+      if (lock.officeIp.trim().length > 0 && !ipAllowed(req.ip, lock.officeIp)) {
+        throw forbidden('Your account can only be used on the office network. Connect to the office Wi-Fi and try again.');
+      }
+    }
 
     // Opportunistically upgrade a hash made with weaker parameters.
     if (needsRehash(found.passwordHash)) {
@@ -87,6 +99,7 @@ export default async function authRoutes(app: FastifyInstance) {
       user: publicUser(found.user),
       mustChangePassword: found.mustChangePassword,
       csrfToken: session.csrfToken,
+      sessionToken: session.token,
     };
   });
 
@@ -129,7 +142,7 @@ export default async function authRoutes(app: FastifyInstance) {
     reply
       .setCookie(SESSION_COOKIE, session.token, sessionCookieOptions(session.expiresAt))
       .setCookie(CSRF_COOKIE, session.csrfToken, csrfCookieOptions(session.expiresAt));
-    return { user: publicUser(user), mustChangePassword: false, csrfToken: session.csrfToken };
+    return { user: publicUser(user), mustChangePassword: false, csrfToken: session.csrfToken, sessionToken: session.token };
   });
 
   /** Who am I? The frontend calls this on boot to restore a session. */
@@ -208,6 +221,6 @@ export default async function authRoutes(app: FastifyInstance) {
       detail: 'Password changed',
     });
 
-    return { ok: true, csrfToken: session.csrfToken };
+    return { ok: true, csrfToken: session.csrfToken, sessionToken: session.token };
   });
 }
