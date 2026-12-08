@@ -1,5 +1,5 @@
-// Production pm2 config — low-memory, one origin for app + API. Build first:
-//   REACT_APP_API_URL= npm run build        (frontend → build/; empty = call its own origin)
+// Production pm2 config — low-memory. Build first:
+//   npm run build                           (frontend → build/; API address from .env.production)
 //   cd server && npm run build              (backend  → server/dist/)
 //   cd server && npm run migrate
 // then: pm2 delete prospector-frontend prospector-backend
@@ -10,8 +10,9 @@
 module.exports = {
   apps: [
     {
-      // Serves build/ and proxies /api → backend, so the session cookie is
-      // first-party (Safari / every iPhone browser blocks it cross-site).
+      // Serves build/ and proxies /api → backend. Optional: the live domain
+      // serves build/ as static files and the app calls the API's own address
+      // (.env.production); phones work via the Authorization header.
       name: "prospector-frontend",
       cwd: __dirname,
       script: "serve-frontend.js",

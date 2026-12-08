@@ -160,6 +160,12 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
     if (res.status === 204) return undefined as T;
 
     if (res.ok) {
+      // A web page instead of JSON: this address isn't the API (the frontend was
+      // built pointing at itself and its host has no /api route). Say so plainly.
+      if ((res.headers.get('content-type') || '').includes('text/html')) {
+        throw new ApiError(0, 'not_the_api',
+          'Cannot reach the server: this site is not connected to its API. Tell your admin (the app was built without the API address).');
+      }
       const text = await res.text();
       if (!text) return undefined as T;
       try {

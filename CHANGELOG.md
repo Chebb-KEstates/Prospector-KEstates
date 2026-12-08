@@ -18,6 +18,18 @@ for what each part means for Prospector.
 
 ---
 
+## [4.8.2] — 2026-12-08
+
+### Fixed
+- **Login on the live site: "The server sent something unreadable."** The 4.8.1
+  deploy steps built the frontend with an empty API address, but
+  owners-crm.kestates.ae serves the app as static files with no `/api` route, so
+  every API call got the app's own page back. The API address now lives in
+  `.env.production`, so a plain `npm run build` always points at the backend.
+  Phones still work, because the session travels as a header (4.8.1).
+- If the app is ever pointed at an address that isn't the API, it now says
+  so plainly instead of "something unreadable".
+
 ## [4.8.1] — 2026-12-07
 
 ### Fixed

@@ -7,8 +7,11 @@
  * on iPhone/iPad, Chrome included — blocks those, so logins never stick.
  * Same origin makes it a first-party cookie that every browser accepts.
  *
- * Build the frontend with REACT_APP_API_URL empty so it calls its own origin:
+ * Only when the site is served THROUGH this server may the frontend be built
+ * with an empty API address (call its own origin):
  *   REACT_APP_API_URL= npm run build
+ * The live site (owners-crm.kestates.ae) is static files with no /api route —
+ * build it with plain `npm run build` (.env.production has the API address).
  *
  * Env: PORT (default 3023), API_TARGET (default http://127.0.0.1:4023).
  * No dependencies — Node's http module only.
